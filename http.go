@@ -7,13 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	neturl "net/url"
 
 	"github.com/Benjamin142857/clientcore/config"
+	querystring "github.com/google/go-querystring/query"
 )
 
 type HttpMiddleware interface {
 	BeforeRequest(ctx context.Context, req *http.Request) error
-	AfterResponse(ctx context.Context, req *http.Request, rsp *http.Response, err error) error
+	// AfterDecode runs on exit, even if an earlier failure prevented decoding.
+	// It may replace err; return err unchanged when it is not handled.
+	AfterDecode(ctx context.Context, req *http.Request, rsp *http.Response, err error) error
 }
 
 type httpMiddleware struct {
@@ -21,6 +25,8 @@ type httpMiddleware struct {
 	middleware HttpMiddleware
 }
 
+// HttpSend encodes query from a struct or struct pointer using url tags.
+// Encoded keys replace matching URL query parameters; other parameters are preserved.
 func (c *ClientCore) HttpSend(ctx context.Context, method, url string, query interface{}, req interface{}, rsp interface{}, options ...config.ClientConfigOption) (err error) {
 	var httpReq *http.Request
 	var httpRsp *http.Response
@@ -40,6 +46,22 @@ func (c *ClientCore) HttpSend(ctx context.Context, method, url string, query int
 		err = fmt.Errorf("[%w]: %w", ErrHttpNewRequestError, err)
 		return err
 	}
+	if query != nil {
+		values, encodeErr := querystring.Values(query)
+		if encodeErr != nil {
+			return fmt.Errorf("[%w]: %w", ErrHttpEncodeQueryError, encodeErr)
+		}
+		if len(values) > 0 {
+			urlQuery, parseErr := neturl.ParseQuery(httpReq.URL.RawQuery)
+			if parseErr != nil {
+				return fmt.Errorf("[%w]: %w", ErrHttpEncodeQueryError, parseErr)
+			}
+			for key, value := range values {
+				urlQuery[key] = value
+			}
+			httpReq.URL.RawQuery = urlQuery.Encode()
+		}
+	}
 
 	// close rsp in the end
 	defer func() {
@@ -56,7 +78,7 @@ func (c *ClientCore) HttpSend(ctx context.Context, method, url string, query int
 			return
 		}
 		defer func() {
-			err = _m.middleware.AfterResponse(ctx, httpReq, httpRsp, err)
+			err = _m.middleware.AfterDecode(ctx, httpReq, httpRsp, err)
 			if err != nil {
 				if !errors.Is(err, ErrClientCoreError) {
 					err = fmt.Errorf("[%w<%s>]: %w", ErrMiddleWareError, _m.id, err)
@@ -84,13 +106,15 @@ func (c *ClientCore) HttpSend(ctx context.Context, method, url string, query int
 		err = ErrHttpResponseIsNil
 		return
 	}
-	httpRspBody, err = GetHttpRspBody(httpRsp.Body)
+	httpRspBody, err = GetHttpRspBody(httpRsp)
 	if err != nil {
 		err = fmt.Errorf("[%w]: %w", ErrHttpReadResponseError, err)
+		return
 	}
 	err = json.Unmarshal(httpRspBody, rsp)
 	if err != nil {
 		err = fmt.Errorf("[%w]: %w", ErrHttpDecodeResponseError, err)
+		return
 	}
 
 	return
@@ -100,6 +124,34 @@ func (c *ClientCore) HttpGet(ctx context.Context, url string, query, rsp interfa
 	return c.HttpSend(ctx, http.MethodGet, url, query, nil, rsp, options...)
 }
 
+func (c *ClientCore) HttpHead(ctx context.Context, url string, query, rsp interface{}, options ...config.ClientConfigOption) (err error) {
+	return c.HttpSend(ctx, http.MethodHead, url, query, nil, rsp, options...)
+}
+
 func (c *ClientCore) HttpPost(ctx context.Context, url string, req, rsp interface{}, options ...config.ClientConfigOption) (err error) {
 	return c.HttpSend(ctx, http.MethodPost, url, nil, req, rsp, options...)
+}
+
+func (c *ClientCore) HttpPut(ctx context.Context, url string, req, rsp interface{}, options ...config.ClientConfigOption) (err error) {
+	return c.HttpSend(ctx, http.MethodPut, url, nil, req, rsp, options...)
+}
+
+func (c *ClientCore) HttpPatch(ctx context.Context, url string, req, rsp interface{}, options ...config.ClientConfigOption) (err error) {
+	return c.HttpSend(ctx, http.MethodPatch, url, nil, req, rsp, options...)
+}
+
+func (c *ClientCore) HttpDelete(ctx context.Context, url string, query, rsp interface{}, options ...config.ClientConfigOption) (err error) {
+	return c.HttpSend(ctx, http.MethodDelete, url, query, nil, rsp, options...)
+}
+
+func (c *ClientCore) HttpConnect(ctx context.Context, url string, query, rsp interface{}, options ...config.ClientConfigOption) (err error) {
+	return c.HttpSend(ctx, http.MethodConnect, url, query, nil, rsp, options...)
+}
+
+func (c *ClientCore) HttpOptions(ctx context.Context, url string, query, rsp interface{}, options ...config.ClientConfigOption) (err error) {
+	return c.HttpSend(ctx, http.MethodOptions, url, query, nil, rsp, options...)
+}
+
+func (c *ClientCore) HttpTrace(ctx context.Context, url string, query, rsp interface{}, options ...config.ClientConfigOption) (err error) {
+	return c.HttpSend(ctx, http.MethodTrace, url, query, nil, rsp, options...)
 }
