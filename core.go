@@ -7,6 +7,8 @@ import (
 	"github.com/Benjamin142857/clientcore/config"
 )
 
+// ClientCore must be initialized with NewClientCore. Apply options only during
+// construction. Middleware shared by concurrent calls must be concurrency-safe.
 type ClientCore struct {
 	defaultConfig   *config.ClientConfig
 	httpMiddlewares []*httpMiddleware
@@ -16,19 +18,29 @@ func NewClientCore(options ...ClientCoreOption) (*ClientCore, error) {
 	// init
 	core := &ClientCore{
 		defaultConfig: &config.ClientConfig{
-			Timeout: 10 * time.Second,
+			Timeout:             DefaultTimeout,
+			MaxResponseBodySize: DefaultMaxResponseBodySize,
 		},
 		httpMiddlewares: []*httpMiddleware{},
 	}
 	for _, _option := range options {
+		if _option == nil {
+			return nil, fmt.Errorf("[%w]: nil client option", ErrInvalidConfig)
+		}
 		_option(core)
 	}
 
 	// check
+	if err := core.defaultConfig.IsValid(); err != nil {
+		return nil, fmt.Errorf("[%w]: %w", ErrInvalidConfig, err)
+	}
 	_middlewareIdMap := make(map[string]bool)
 	for _, _middleware := range core.httpMiddlewares {
+		if _middleware == nil || isNilMiddleware(_middleware.middleware) {
+			return nil, fmt.Errorf("[%w]: nil HTTP middleware", ErrInvalidConfig)
+		}
 		if _middlewareIdMap[_middleware.id] {
-			return nil, fmt.Errorf("duplicate middleware id <%s>", _middleware.id)
+			return nil, fmt.Errorf("[%w]: duplicate middleware id <%s>", ErrInvalidConfig, _middleware.id)
 		}
 		_middlewareIdMap[_middleware.id] = true
 	}
@@ -39,9 +51,19 @@ func NewClientCore(options ...ClientCoreOption) (*ClientCore, error) {
 type ClientCoreOption func(*ClientCore)
 
 // WithTimeout 客户端调用超时时间
+// It covers HTTP execution and body reads, not encoding, decoding or middleware.
+// Zero disables the client timeout; a negative duration is invalid.
 func WithTimeout(timeout time.Duration) ClientCoreOption {
 	return func(core *ClientCore) {
 		core.defaultConfig.Timeout = timeout
+	}
+}
+
+// WithMaxResponseBodySize sets the response byte limit, after automatic
+// decompression. Zero disables the limit. Negative values are invalid.
+func WithMaxResponseBodySize(size int64) ClientCoreOption {
+	return func(core *ClientCore) {
+		core.defaultConfig.MaxResponseBodySize = size
 	}
 }
 

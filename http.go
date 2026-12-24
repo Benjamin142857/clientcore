@@ -32,6 +32,19 @@ func (c *ClientCore) HttpSend(ctx context.Context, method, url string, query int
 	var httpRsp *http.Response
 	var httpReqBody []byte
 	var httpRspBody []byte
+	if c == nil || c.defaultConfig == nil {
+		return fmt.Errorf("[%w]: use NewClientCore to initialize the client", ErrInvalidConfig)
+	}
+	cfg := *c.defaultConfig
+	for _, option := range options {
+		if option == nil {
+			return fmt.Errorf("[%w]: nil request option", ErrInvalidConfig)
+		}
+		option(&cfg)
+	}
+	if err = cfg.IsValid(); err != nil {
+		return fmt.Errorf("[%w]: %w", ErrInvalidConfig, err)
+	}
 
 	// encode
 	if req != nil {
@@ -45,6 +58,9 @@ func (c *ClientCore) HttpSend(ctx context.Context, method, url string, query int
 	if err != nil {
 		err = fmt.Errorf("[%w]: %w", ErrHttpNewRequestError, err)
 		return err
+	}
+	if req != nil {
+		httpReq.Header.Set("Content-Type", "application/json")
 	}
 	if query != nil {
 		values, encodeErr := querystring.Values(query)
@@ -87,18 +103,12 @@ func (c *ClientCore) HttpSend(ctx context.Context, method, url string, query int
 		}()
 	}
 
-	// config
-	cfg := &config.ClientConfig{}
-	*cfg = *c.defaultConfig
-	for _, _option := range options {
-		_option(cfg)
-	}
 	_client := &http.Client{Timeout: cfg.Timeout}
 
 	// do request
 	httpRsp, err = _client.Do(httpReq)
 	if err != nil {
-		return fmt.Errorf("[%w]: %w", ErrHttpDoRequestError, err)
+		return fmt.Errorf("[%w]: %w", ErrHttpDoRequestError, withHttpTimeout(err))
 	}
 
 	// decode
@@ -106,10 +116,13 @@ func (c *ClientCore) HttpSend(ctx context.Context, method, url string, query int
 		err = ErrHttpResponseIsNil
 		return
 	}
-	httpRspBody, err = GetHttpRspBody(httpRsp)
+	httpRspBody, err = GetHttpRspBody(httpRsp, cfg.MaxResponseBodySize)
 	if err != nil {
 		err = fmt.Errorf("[%w]: %w", ErrHttpReadResponseError, err)
 		return
+	}
+	if rsp == nil || httpReq.Method == http.MethodHead || httpRsp.StatusCode == http.StatusNoContent || httpRsp.StatusCode == http.StatusResetContent {
+		return nil
 	}
 	err = json.Unmarshal(httpRspBody, rsp)
 	if err != nil {
@@ -142,10 +155,6 @@ func (c *ClientCore) HttpPatch(ctx context.Context, url string, req, rsp interfa
 
 func (c *ClientCore) HttpDelete(ctx context.Context, url string, query, rsp interface{}, options ...config.ClientConfigOption) (err error) {
 	return c.HttpSend(ctx, http.MethodDelete, url, query, nil, rsp, options...)
-}
-
-func (c *ClientCore) HttpConnect(ctx context.Context, url string, query, rsp interface{}, options ...config.ClientConfigOption) (err error) {
-	return c.HttpSend(ctx, http.MethodConnect, url, query, nil, rsp, options...)
 }
 
 func (c *ClientCore) HttpOptions(ctx context.Context, url string, query, rsp interface{}, options ...config.ClientConfigOption) (err error) {

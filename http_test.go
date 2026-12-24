@@ -50,7 +50,7 @@ func TestHttpGetQuery(t *testing.T) {
 						return err
 					}
 					for range 2 {
-						data, readErr := GetHttpRspBody(rsp)
+						data, readErr := GetHttpRspBody(rsp, 0)
 						if readErr != nil || string(data) != `{"ok":true}` {
 							t.Errorf("middleware body = %q, %v", data, readErr)
 						}
