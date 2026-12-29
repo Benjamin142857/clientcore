@@ -77,5 +77,11 @@ they are included in the initial stable API, not changes from an earlier stable 
   failure metadata; omit raw content after redaction failure.
 - Reject ambiguous header names differing only in case and isolate per-call maps.
 
+### Security
+
+- Upgrade `golang.org/x/net` from `v0.63.0` to `v0.64.0` to address
+  [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051), excessive CPU consumption
+  in IDNA processing reachable through HTTP requests.
+
 Release maintenance steps are documented in [CONTRIBUTING.md](CONTRIBUTING.md#maintainer-release-review).
 Early commit messages such as `v2` are not treated as semantic version releases.
