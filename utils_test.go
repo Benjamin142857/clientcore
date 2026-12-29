@@ -9,6 +9,53 @@ import (
 	"testing"
 )
 
+func TestIsNil(t *testing.T) {
+	var pointer *int
+	var channel chan int
+	var function func()
+	var mapping map[string]int
+	var slice []int
+	var err error
+	var typedError *http.ProtocolError
+	var wrappedError error = typedError
+	var nested any = pointer
+	for _, tt := range []struct {
+		name  string
+		value any
+		want  bool
+	}{
+		{"nil", nil, true},
+		{"pointer", pointer, true},
+		{"channel", channel, true},
+		{"receive channel", (<-chan int)(nil), true},
+		{"function", function, true},
+		{"map", mapping, true},
+		{"slice", slice, true},
+		{"nil error", err, true},
+		{"typed nil error", wrappedError, true},
+		{"nested interface", nested, true},
+		{"pointer to nil pointer", &pointer, false},
+		{"pointer to nil interface", &err, false},
+		{"allocated pointer", new(int), false},
+		{"allocated channel", make(chan int), false},
+		{"function value", func() {}, false},
+		{"empty map", map[string]int{}, false},
+		{"empty slice", []int{}, false},
+		{"zero integer", 0, false},
+		{"false", false, false},
+		{"empty string", "", false},
+		{"empty struct", struct{}{}, false},
+		{"zero array", [0]int{}, false},
+		{"error value", errors.New("error"), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsNil(tt.value); got != tt.want {
+				t.Fatalf("IsNil(%T)=%v, want=%v", tt.value, got, tt.want)
+			}
+		})
+	}
+}
+
 type trackedResponseBody struct {
 	io.Reader
 	reads  int
@@ -150,5 +197,97 @@ func TestGetHttpRspBodyNegativeLimit(t *testing.T) {
 	data, err := GetHttpRspBody(rsp, 0)
 	if err != nil || string(data) != "payload" || source.closes != 1 {
 		t.Fatalf("subsequent read = %q, %v; closes=%d", data, err, source.closes)
+	}
+}
+
+func TestGetHttpRspBodyCachedLimits(t *testing.T) {
+	for _, firstLimit := range []int64{0, 6, 4} {
+		t.Run(fmt.Sprintf("firstLimit=%d", firstLimit), func(t *testing.T) {
+			source := &trackedResponseBody{Reader: strings.NewReader("abcdef")}
+			rsp := &http.Response{Body: source}
+			cached, originalErr := GetHttpRspBody(rsp, firstLimit)
+			wantCache := "abcdef"
+			if firstLimit == 4 {
+				wantCache = "abcd"
+			}
+			if string(cached) != wantCache {
+				t.Fatalf("initial body=%q error=%v", cached, originalErr)
+			}
+			reads := source.reads
+			for _, limit := range []int64{2, 1, int64(len(wantCache)), 20, 0, 3, 0} {
+				data, err := GetHttpRspBody(rsp, limit)
+				want := wantCache
+				viewOverflow := limit > 0 && int64(len(want)) > limit
+				if viewOverflow {
+					want = want[:limit]
+				}
+				if string(data) != want || errors.Is(err, ErrHttpResponseBodyTooLarge) != (viewOverflow || originalErr != nil) {
+					t.Fatalf("limit=%d body=%q error=%v", limit, data, err)
+				}
+				if viewOverflow && !strings.Contains(err.Error(), fmt.Sprintf("%d bytes", limit)) {
+					t.Fatalf("current limit missing: %v", err)
+				}
+				if !viewOverflow && err != originalErr {
+					t.Fatal("original cached error was changed")
+				}
+				data[0] = 'X'
+				direct, directErr := io.ReadAll(rsp.Body)
+				if string(direct) != wantCache || directErr != originalErr {
+					t.Fatalf("cache modified by view: body=%q error=%v", direct, directErr)
+				}
+			}
+			if source.reads != reads || source.closes != 1 {
+				t.Fatalf("cache reread source: reads=%d closes=%d", source.reads, source.closes)
+			}
+		})
+	}
+}
+
+func TestGetHttpRspBodyCachedLimitPreservesReadError(t *testing.T) {
+	want := errors.New("original read failure")
+	source := &trackedResponseBody{Reader: failingResponseReader{err: want}}
+	rsp := &http.Response{Body: source}
+	full, originalErr := GetHttpRspBody(rsp, 0)
+	data, err := GetHttpRspBody(rsp, 2)
+	if string(data) != string(full[:2]) || !errors.Is(err, want) || !errors.Is(err, ErrHttpResponseBodyTooLarge) {
+		t.Fatalf("bounded cached read lost an error: body=%q error=%v", data, err)
+	}
+	data, err = GetHttpRspBody(rsp, 0)
+	if string(data) != string(full) || err != originalErr || errors.Is(err, ErrHttpResponseBodyTooLarge) {
+		t.Fatalf("view overflow persisted in cache: body=%q error=%v", data, err)
+	}
+}
+
+func TestGetHttpRspBodyCachedNegativeLimit(t *testing.T) {
+	rsp := &http.Response{Body: io.NopCloser(strings.NewReader("abcdef"))}
+	if _, err := GetHttpRspBody(rsp, 0); err != nil {
+		t.Fatal(err)
+	}
+	prefix := make([]byte, 2)
+	if _, err := io.ReadFull(rsp.Body, prefix); err != nil {
+		t.Fatal(err)
+	}
+	body := rsp.Body
+	if _, err := GetHttpRspBody(rsp, -1); !errors.Is(err, ErrInvalidConfig) || rsp.Body != body {
+		t.Fatalf("negative limit changed cached Body: %v", err)
+	}
+	rest, err := io.ReadAll(rsp.Body)
+	if string(rest) != "cdef" || err != nil {
+		t.Fatalf("negative limit reset reader: body=%q error=%v", rest, err)
+	}
+}
+
+func BenchmarkGetHttpRspBodyCachedPreview(b *testing.B) {
+	rsp := &http.Response{Body: io.NopCloser(strings.NewReader(strings.Repeat("x", 10<<20)))}
+	if _, err := GetHttpRspBody(rsp, 0); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		data, err := GetHttpRspBody(rsp, 4<<10)
+		if len(data) != 4<<10 || !errors.Is(err, ErrHttpResponseBodyTooLarge) {
+			b.Fatalf("preview length=%d error=%v", len(data), err)
+		}
 	}
 }

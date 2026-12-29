@@ -1,0 +1,35 @@
+name: Bug report / 缺陷报告
+description: Report a reproducible defect with synthetic data.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For vulnerabilities use SECURITY.md. Do not include real credentials or customer data.
+        安全问题请按 SECURITY.md 私密报告，不要附带真实凭证或业务数据。
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit / 版本或提交
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment / 环境
+      description: Go version, OS, architecture and relevant HTTP/proxy setup.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction / 最小复现
+      description: Include a runnable local example with dummy data if possible.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior / 预期与实际行为
+      description: Include errors.Is/errors.As results and sanitized logs when relevant.
+    validations:
+      required: true

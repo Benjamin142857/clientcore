@@ -1,0 +1,22 @@
+name: Feature request / 功能建议
+description: Describe a concrete SDK use case and proposed behavior.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use case / 使用场景
+      description: What service or workflow needs this capability?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior / 期望行为
+      description: Include API examples and compatibility implications if known.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives / 替代方案
+      description: Can existing middleware or an Authenticator handle it?

@@ -50,11 +50,86 @@
 // partial work. AfterDecode may replace or clear the error; it must return the
 // incoming error unchanged when not handling it. Response body caches are local
 // to each response and must be accessed sequentially.
+// Both middleware hooks receive a non-nil *http.Request and use req.Context()
+// as the only context source; they have no separate context argument. To pass a
+// derived context to later hooks and HTTP, assign *req = *req.WithContext(ctx)
+// after deriving ctx from req.Context(). After hooks still run when the request
+// context is canceled, and rsp may be nil. Client entry points continue accepting
+// context.Context. Custom middleware must use these request-only hook signatures.
+//
+// The optional middleware.StandardHttpAuthMiddleware calls an Authenticator in
+// BeforeRequest. NewStandardHttpAuthMiddleware rejects nil and typed nil handlers.
+// BasicAuthenticator, BearerAuthenticator and APIKeyAuthenticator provide static
+// credentials; API keys support APIKeyInHeader and APIKeyInQuery locations.
+// Struct authenticators implement Authorize with pointer receivers; pass pointers
+// such as &middleware.BearerAuthenticator{Token: token} to middleware constructors.
+// Their fields must not be modified during shared use. Invalid credentials or
+// settings are reported by Authorize as ErrInvalidConfig; the middleware
+// constructor only validates the handler itself. Credentials are not included
+// in built-in validation errors. Prefer HTTPS for credential-bearing requests.
+// Query API keys may be exposed in URLs, logs and network error messages.
+//
+// AuthenticatorFunc adapts custom functions with a value receiver, analogous to
+// http.HandlerFunc. DynamicBearerAuthenticator calls
+// TokenProvider with req.Context() once per authorization, then validates and
+// applies the returned token using BearerAuthenticator. The provider must honor
+// cancellation and support concurrent calls; it owns token acquisition, caching,
+// expiry and refresh. OAuth libraries can be adapted in the provider; this package
+// implements neither OAuth flows nor token caching. Provider errors are preserved.
+// NewCompositeAuthenticator copies a nonempty list of non-nil handlers and runs
+// them in order, stopping on the first error. Later handlers overwrite matching
+// fields, and changes completed before a failure are not rolled back.
+//
+// Custom authenticators may use req.Context() for cancellation; this work is
+// outside the HTTP client timeout. Body inspection should use req.GetBody() and
+// close the copy without consuming req.Body. For authentication to run after
+// other request-mutating middleware, register authentication first (later
+// registrations run earlier). Authentication runs once per SDK operation, not
+// on each redirect; redirected requests are not reauthorized or re-signed.
+//
+// StandardHttpOtelTraceMiddleware creates a client child span from req.Context(),
+// injects W3C TraceContext and ends the span after decoding. With an SDK provider,
+// missing parent context starts a new trace. Register trace middleware last to
+// include other middleware. Hooks access the current context through req.Context(),
+// including changes made by earlier hooks. Preserve it when modifying requests.
+// Trace cleanup restores the previous current span while retaining context values,
+// cancellation and deadlines derived by later middleware.
+// Configure sampling, exporters and provider shutdown in the host application;
+// without an SDK the global OTel API does not record or export spans.
+// WithOtelTracerName sets the instrumentation scope name; an omitted or empty
+// name defaults to github.com/Benjamin142857/clientcore/middleware. It does not
+// change service.name or individual span names.
+//
+// Tracing excludes pre-hook configuration and encoding and records no raw URL,
+// query, headers or error text. Optional WithOtelBodyCapture enables independent
+// debug request/response body attributes; both default off, with a 32 KiB limit
+// when MaxBytes is zero. Redaction is opt-in and receives a bounded, possibly
+// incomplete prefix. Redaction failure omits content; capture errors do not
+// change operation results. Body read failures mark captured content truncated
+// and set capture_error; size overflow alone only marks truncation.
+// Request capture uses GetBody copies, response capture
+// uses the core cache and retains its original size limit. Capture can expose
+// sensitive data and should only be enabled deliberately in controlled debugging.
+// See example/trace for stdout and OTLP/HTTP exporting and example-specific JSON
+// redaction. One span covers the SDK operation, including any redirects.
+// WithStatusBodyPreviewSize configures status previews at construction; zero
+// selects 4 KiB. The constructor rejects negative sizes and nil options.
+// GetHttpRspBody applies a positive limit to each returned copy, including cached
+// reads. A smaller cached view returns a prefix and ErrHttpResponseBodyTooLarge,
+// preserving the original read error without changing cached data or errors.
+// A later zero or larger limit can retrieve the retained cache, but cannot recover
+// bytes discarded during the first stream read. Returned bytes remain independent.
+// Both middleware use positive limits. Preview overflow marks truncation without adding an operation
+// failure; errors already reported by the core are preserved. Replacing Body
+// discards its cache, so the first subsequent reader establishes a new limit.
 //
 // HTTP status codes do not produce errors by themselves. The optional
 // middleware.StandardHttpStatusCoeMiddleware accepts all 2xx responses by default.
-// Initialize it with middleware.NewStandardHttpStatusCoeMiddleware; supplying
-// codes replaces the default success set. Other statuses produce HttpStatusError.
+// Initialize it with middleware.NewStandardHttpStatusCoeMiddleware and handle its
+// configuration error. WithStatusSuccessCodes replaces the default success set;
+// an empty list restores all 2xx. Options apply in order and later ones override
+// earlier ones. Settings are private and options are construction-only.
+// Other statuses produce HttpStatusError.
 // Default net/http redirect behavior is retained: redirects occur
 // inside Do, so middleware runs once for the SDK call, not once per redirect.
 // net/http filters known sensitive headers on redirects according to its domain

@@ -84,22 +84,146 @@ func TestHttpGetQuery(t *testing.T) {
 }
 
 type testHttpMiddleware struct {
-	before func(*http.Request) error
-	after  func(*http.Response, error) error
+	before       func(*http.Request) error
+	after        func(*http.Response, error) error
+	afterRequest func(*http.Request, *http.Response, error) error
 }
 
-func (m testHttpMiddleware) BeforeRequest(_ context.Context, req *http.Request) error {
+func (m testHttpMiddleware) BeforeRequest(req *http.Request) error {
 	if m.before != nil {
 		return m.before(req)
 	}
 	return nil
 }
 
-func (m testHttpMiddleware) AfterDecode(_ context.Context, _ *http.Request, rsp *http.Response, err error) error {
+func (m testHttpMiddleware) AfterDecode(req *http.Request, rsp *http.Response, err error) error {
+	if m.afterRequest != nil {
+		return m.afterRequest(req, rsp, err)
+	}
 	if m.after != nil {
 		return m.after(rsp, err)
 	}
 	return err
+}
+
+func TestMiddlewareRequestContext(t *testing.T) {
+	type contextKey string
+	wantBeforeErr := errors.New("inner before failed")
+	for _, phase := range []string{"success", "before failure", "canceled", "deadline", "read failure", "decode failure", "body limit"} {
+		t.Run(phase, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if req.Header.Get("X-Context") != "derived" {
+					t.Error("request did not observe derived context")
+				}
+				if phase == "read failure" {
+					w.Header().Set("Content-Length", "100")
+				}
+				if phase == "decode failure" {
+					_, _ = io.WriteString(w, "invalid JSON")
+					return
+				}
+				_, _ = io.WriteString(w, `{"ok":true}`)
+			}))
+			defer server.Close()
+			ctx := context.WithValue(context.Background(), contextKey("caller"), "original")
+			var events []string
+			var cancel context.CancelFunc = func() {}
+			defer func() { cancel() }()
+			var request *http.Request
+			outer := testHttpMiddleware{
+				before: func(req *http.Request) error {
+					if req == nil || req.Context() != ctx {
+						t.Fatal("outer did not receive initial request context")
+					}
+					request = req
+					events = append(events, "outer before")
+					derived := context.WithValue(req.Context(), contextKey("derived"), "derived")
+					if phase == "deadline" {
+						derived, cancel = context.WithDeadline(derived, time.Now().Add(-time.Second))
+					} else {
+						derived, cancel = context.WithCancel(derived)
+					}
+					*req = *req.WithContext(derived)
+					return nil
+				},
+				afterRequest: func(req *http.Request, rsp *http.Response, err error) error {
+					events = append(events, "outer after")
+					if req != request || req.Context().Value(contextKey("derived")) != "derived" {
+						t.Error("outer after lost request or derived context")
+					}
+					if phase != "before failure" && req.Context().Value(contextKey("after")) != "inner" {
+						t.Error("outer after did not observe inner after context update")
+					}
+					if (phase == "canceled" || phase == "deadline") && req.Context().Err() == nil {
+						t.Error("canceled context not visible during cleanup")
+					}
+					if (phase == "canceled" || phase == "deadline" || phase == "before failure") && rsp != nil {
+						t.Error("unexpected response before HTTP execution")
+					}
+					return err
+				},
+			}
+			inner := testHttpMiddleware{
+				before: func(req *http.Request) error {
+					if req != request || req.Context().Value(contextKey("caller")) != "original" || req.Context().Value(contextKey("derived")) != "derived" {
+						t.Error("inner did not inherit derived context")
+					}
+					events = append(events, "inner before")
+					req.Header.Set("X-Context", req.Context().Value(contextKey("derived")).(string))
+					if phase == "before failure" {
+						return wantBeforeErr
+					}
+					if phase == "canceled" {
+						cancel()
+					}
+					return nil
+				},
+				afterRequest: func(req *http.Request, _ *http.Response, err error) error {
+					events = append(events, "inner after")
+					*req = *req.WithContext(context.WithValue(req.Context(), contextKey("after"), "inner"))
+					return err
+				},
+			}
+			opts := []ClientCoreOption{WithHttpMiddlewares("inner", inner), WithHttpMiddlewares("outer", outer)}
+			if phase == "body limit" {
+				opts = append(opts, WithMaxResponseBodySize(4))
+			}
+			client, err := NewClientCore(opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var value any
+			err = client.HttpGet(ctx, server.URL, nil, &value)
+			var cause error
+			switch phase {
+			case "before failure":
+				cause = wantBeforeErr
+			case "canceled":
+				cause = context.Canceled
+			case "deadline":
+				cause = context.DeadlineExceeded
+			case "read failure":
+				cause = io.ErrUnexpectedEOF
+			case "decode failure":
+				cause = ErrHttpDecodeResponseError
+			case "body limit":
+				cause = ErrHttpResponseBodyTooLarge
+			}
+			if cause == nil && err != nil || cause != nil && !errors.Is(err, cause) {
+				t.Fatalf("error=%v, want=%v", err, cause)
+			}
+			wantEvents := []string{"outer before", "inner before", "inner after", "outer after"}
+			if phase == "before failure" {
+				wantEvents = []string{"outer before", "inner before", "outer after"}
+			}
+			if !reflect.DeepEqual(events, wantEvents) {
+				t.Fatalf("events=%v, want=%v", events, wantEvents)
+			}
+			if ctx.Err() != nil || ctx.Value(contextKey("derived")) != nil || ctx.Value(contextKey("after")) != nil {
+				t.Error("request context derivation affected caller context")
+			}
+		})
+	}
 }
 
 type failingQueryValue struct{ err error }

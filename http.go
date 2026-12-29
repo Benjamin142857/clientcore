@@ -15,11 +15,15 @@ import (
 	querystring "github.com/google/go-querystring/query"
 )
 
+// HttpMiddleware uses req.Context() as its only context source. The core passes
+// a non-nil request to both hooks. Derive contexts from req.Context() and assign
+// *req = *req.WithContext(ctx) to propagate changes to subsequent hooks and HTTP.
 type HttpMiddleware interface {
-	BeforeRequest(ctx context.Context, req *http.Request) error
+	BeforeRequest(req *http.Request) error
 	// AfterDecode runs on exit, even if an earlier failure prevented decoding.
+	// It runs even when req.Context() is canceled; rsp may be nil.
 	// It may replace err; return err unchanged when it is not handled.
-	AfterDecode(ctx context.Context, req *http.Request, rsp *http.Response, err error) error
+	AfterDecode(req *http.Request, rsp *http.Response, err error) error
 }
 
 type httpMiddleware struct {
@@ -101,13 +105,13 @@ func (c *ClientCore) HttpSend(ctx context.Context, method, url string, query int
 
 	// middleware
 	for _, _m := range c.httpMiddlewares {
-		err = _m.middleware.BeforeRequest(ctx, httpReq)
+		err = _m.middleware.BeforeRequest(httpReq)
 		if err != nil {
 			err = fmt.Errorf("[%w<%s>]: %w", ErrMiddleWareError, _m.id, err)
 			return
 		}
 		defer func() {
-			err = _m.middleware.AfterDecode(ctx, httpReq, httpRsp, err)
+			err = _m.middleware.AfterDecode(httpReq, httpRsp, err)
 			if err != nil {
 				if !errors.Is(err, ErrClientCoreError) {
 					err = fmt.Errorf("[%w<%s>]: %w", ErrMiddleWareError, _m.id, err)

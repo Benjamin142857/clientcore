@@ -2,6 +2,7 @@ package clientcore
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,8 +14,10 @@ import (
 // Returned bytes are independent of the cache, and read failures are cached as well.
 // The original body is closed after the first read, even if reading fails.
 // Closing the cached body is a no-op. Calls on the same response must be sequential.
-// The limit applies only to the first read; zero disables it and negatives are invalid.
-// Cached responses retain their original data and error regardless of later limits.
+// A positive limit bounds both the first stream read and each returned copy.
+// Zero returns all cached bytes (or reads without a limit initially); negatives
+// are invalid. A smaller later limit returns a prefix and a size error, preserving
+// the original read error without modifying the cache or its original error.
 func GetHttpRspBody(rsp *http.Response, limit int64) ([]byte, error) {
 	if rsp == nil {
 		return nil, ErrHttpResponseIsNil
@@ -50,7 +53,17 @@ func GetHttpRspBody(rsp *http.Response, limit int64) ([]byte, error) {
 		rsp.Body = body
 	}
 	body.reader = bytes.NewReader(body.data)
-	return bytes.Clone(body.data), body.err
+	data, err := body.data, body.err
+	if limit > 0 && int64(len(data)) > limit {
+		data = data[:limit]
+		sizeErr := fmt.Errorf("[%w]: response body exceeds %d bytes", ErrHttpResponseBodyTooLarge, limit)
+		if err == nil {
+			err = sizeErr
+		} else {
+			err = errors.Join(err, sizeErr)
+		}
+	}
+	return bytes.Clone(data), err
 }
 
 type cachedHttpRspBody struct {
@@ -71,11 +84,14 @@ func (b *cachedHttpRspBody) Close() error {
 	return nil
 }
 
-func isNilMiddleware(middleware HttpMiddleware) bool {
-	if middleware == nil {
+// IsNil reports whether v is nil or contains a typed nil channel, function,
+// interface, map, pointer or slice. It does not dereference pointers or treat
+// other zero values and non-nil empty collections as nil.
+func IsNil(v any) bool {
+	if v == nil {
 		return true
 	}
-	value := reflect.ValueOf(middleware)
+	value := reflect.ValueOf(v)
 	switch value.Kind() {
 	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
 		return value.IsNil()

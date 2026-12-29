@@ -36,7 +36,7 @@ func NewClientCore(options ...ClientCoreOption) (*ClientCore, error) {
 	}
 	_middlewareIdMap := make(map[string]bool)
 	for _, _middleware := range core.httpMiddlewares {
-		if _middleware == nil || isNilMiddleware(_middleware.middleware) {
+		if _middleware == nil || IsNil(_middleware.middleware) {
 			return nil, fmt.Errorf("[%w]: nil HTTP middleware", ErrInvalidConfig)
 		}
 		if _middlewareIdMap[_middleware.id] {

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">ClientCore</title>
+  <desc id="desc">An open teal C surrounds a dark core, with coral request and response paths.</desc>
+  <path fill="#087F8C" d="M104 27 87 44a29 29 0 1 0 0 40l17 17a53 53 0 1 1 0-74Z"/>
+  <rect x="49" y="49" width="30" height="30" rx="7" fill="#20262D"/>
+  <path d="M85 54h31m-8-8 8 8-8 8M116 76H85m8-8-8 8 8 8" fill="none" stroke="#E35B50" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -14,6 +14,15 @@ import (
 	"github.com/Benjamin142857/clientcore/middleware"
 )
 
+func newStatusMiddleware(t *testing.T, options ...middleware.StandardHttpStatusCoeOption) *middleware.StandardHttpStatusCoeMiddleware {
+	t.Helper()
+	m, err := middleware.NewStandardHttpStatusCoeMiddleware(options...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
 func TestStandardHttpStatusCoeMiddleware(t *testing.T) {
 	for _, tt := range []struct {
 		name          string
@@ -43,7 +52,7 @@ func TestStandardHttpStatusCoeMiddleware(t *testing.T) {
 				_, _ = io.WriteString(w, tt.body)
 			}))
 			defer server.Close()
-			options := []clientcore.ClientCoreOption{clientcore.WithHttpMiddlewares("status", middleware.NewStandardHttpStatusCoeMiddleware())}
+			options := []clientcore.ClientCoreOption{clientcore.WithHttpMiddlewares("status", newStatusMiddleware(t))}
 			if tt.limit > 0 {
 				options = append(options, clientcore.WithMaxResponseBodySize(tt.limit))
 			}
@@ -89,7 +98,7 @@ func TestStandardHttpStatusCoeMiddleware(t *testing.T) {
 
 func TestStandardHttpStatusCoeMiddlewareNoResponse(t *testing.T) {
 	want := errors.New("request failed")
-	err := middleware.NewStandardHttpStatusCoeMiddleware().AfterDecode(context.Background(), nil, nil, want)
+	err := newStatusMiddleware(t).AfterDecode(nil, nil, want)
 	if err != want {
 		t.Fatalf("original error replaced: %v", err)
 	}
@@ -97,7 +106,7 @@ func TestStandardHttpStatusCoeMiddlewareNoResponse(t *testing.T) {
 
 func TestStandardHttpStatusCoeMiddlewareCustomCodes(t *testing.T) {
 	codes := []int{http.StatusAccepted, http.StatusNotFound, http.StatusNotFound}
-	m := middleware.NewStandardHttpStatusCoeMiddleware(codes...)
+	m := newStatusMiddleware(t, middleware.WithStatusSuccessCodes(codes...))
 	codes[0] = http.StatusOK
 	for _, tt := range []struct {
 		name    string
@@ -145,7 +154,7 @@ func TestStandardHttpStatusCoeMiddlewarePreservesReadFailure(t *testing.T) {
 		_, _ = io.WriteString(w, "partial")
 	}))
 	defer server.Close()
-	client, err := clientcore.NewClientCore(clientcore.WithHttpMiddlewares("status", middleware.NewStandardHttpStatusCoeMiddleware()))
+	client, err := clientcore.NewClientCore(clientcore.WithHttpMiddlewares("status", newStatusMiddleware(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +173,7 @@ func TestSharedClientConcurrentRequests(t *testing.T) {
 		_, _ = fmt.Fprintf(w, `{"id":%q}`, req.URL.Query().Get("id"))
 	}))
 	defer server.Close()
-	client, err := clientcore.NewClientCore(clientcore.WithHttpMiddlewares("status", middleware.NewStandardHttpStatusCoeMiddleware(http.StatusOK)))
+	client, err := clientcore.NewClientCore(clientcore.WithHttpMiddlewares("status", newStatusMiddleware(t, middleware.WithStatusSuccessCodes(http.StatusOK))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,5 +196,202 @@ func TestSharedClientConcurrentRequests(t *testing.T) {
 		if err := <-results; err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+type previewResponseBody struct {
+	io.Reader
+	read   int
+	closed int
+}
+
+func (b *previewResponseBody) Read(p []byte) (int, error) {
+	n, err := b.Reader.Read(p)
+	b.read += n
+	return n, err
+}
+
+func (b *previewResponseBody) Close() error {
+	b.closed++
+	return nil
+}
+
+func TestStandardHttpStatusCoeMiddlewarePreviewLimit(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		configured int64
+		length     int
+		cached     bool
+	}{
+		{"default exact", 0, 4096, false},
+		{"default overflow", 0, 4097, false},
+		{"custom below", 4, 3, false},
+		{"custom exact", 4, 4, false},
+		{"custom overflow", 4, 1 << 20, false},
+		{"larger custom", 8192, 8193, false},
+		{"cached exact", 4, 4, true},
+		{"cached overflow", 4, 32, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newStatusMiddleware(t, middleware.WithStatusBodyPreviewSize(tt.configured))
+			limit := tt.configured
+			if limit == 0 {
+				limit = clientcore.DefaultHttpStatusBodyPreviewSize
+			}
+			source := &previewResponseBody{Reader: strings.NewReader(strings.Repeat("x", tt.length))}
+			rsp := &http.Response{StatusCode: http.StatusBadGateway, Body: source}
+			if tt.cached {
+				if _, err := clientcore.GetHttpRspBody(rsp, int64(tt.length+1)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			readsBefore := source.read
+			originalErr := errors.New("operation failed")
+			err := m.AfterDecode(nil, rsp, originalErr)
+			var statusErr *middleware.HttpStatusError
+			if !errors.As(err, &statusErr) || !errors.Is(err, originalErr) || errors.Is(err, clientcore.ErrHttpResponseBodyTooLarge) {
+				t.Fatalf("preview overflow changed operation classification: %v", err)
+			}
+			if len(statusErr.Body) != min(tt.length, int(limit)) || statusErr.BodyTruncated != (int64(tt.length) > limit) {
+				t.Fatalf("body length=%d truncated=%v", len(statusErr.Body), statusErr.BodyTruncated)
+			}
+			if source.closed != 1 || (!tt.cached && int64(source.read) > limit+1) || (tt.cached && source.read != readsBefore) {
+				t.Fatalf("read=%d closed=%d cached=%v", source.read, source.closed, tt.cached)
+			}
+		})
+	}
+}
+
+func TestStandardHttpStatusCoeMiddlewarePreviewErrors(t *testing.T) {
+	for _, coreLimit := range []bool{false, true} {
+		source := &previewResponseBody{Reader: strings.NewReader("long response")}
+		rsp := &http.Response{StatusCode: 500, Body: source}
+		var originalErr error
+		if coreLimit {
+			_, originalErr = clientcore.GetHttpRspBody(rsp, 2)
+		}
+		m := newStatusMiddleware(t, middleware.WithStatusBodyPreviewSize(4))
+		err := m.AfterDecode(nil, rsp, originalErr)
+		var statusErr *middleware.HttpStatusError
+		if !errors.As(err, &statusErr) || !statusErr.BodyTruncated || errors.Is(err, clientcore.ErrHttpResponseBodyTooLarge) != coreLimit {
+			t.Fatalf("coreLimit=%v error=%v", coreLimit, err)
+		}
+	}
+	m := newStatusMiddleware(t, middleware.WithStatusBodyPreviewSize(4))
+	source := &traceFailingBody{}
+	rsp := &http.Response{StatusCode: 500, Body: source}
+	err := m.AfterDecode(nil, rsp, nil)
+	var statusErr *middleware.HttpStatusError
+	if !errors.As(err, &statusErr) || statusErr.Cause == nil || !strings.Contains(statusErr.Cause.Error(), "sensitive read failure") || !statusErr.BodyTruncated {
+		t.Fatalf("read error not retained: %v", err)
+	}
+}
+
+func TestStandardHttpStatusCoeMiddlewarePreviewConfig(t *testing.T) {
+	for _, options := range [][]middleware.StandardHttpStatusCoeOption{
+		{nil},
+		{middleware.WithStatusBodyPreviewSize(-1)},
+	} {
+		m, err := middleware.NewStandardHttpStatusCoeMiddleware(options...)
+		if m != nil || !errors.Is(err, clientcore.ErrInvalidConfig) {
+			t.Fatalf("invalid options accepted: middleware=%v error=%v", m, err)
+		}
+	}
+	var zero middleware.StandardHttpStatusCoeMiddleware
+	var nilMiddleware *middleware.StandardHttpStatusCoeMiddleware
+	for _, m := range []*middleware.StandardHttpStatusCoeMiddleware{&zero, nilMiddleware} {
+		if err := m.BeforeRequest(nil); !errors.Is(err, clientcore.ErrInvalidConfig) {
+			t.Fatalf("uninitialized middleware error=%v", err)
+		}
+		want := errors.New("original error")
+		err := m.AfterDecode(nil, &http.Response{StatusCode: 500}, want)
+		if !errors.Is(err, want) || !errors.Is(err, clientcore.ErrInvalidConfig) {
+			t.Fatalf("uninitialized after lost error=%v", err)
+		}
+	}
+}
+
+func TestStandardHttpStatusCoeMiddlewareOptionOrder(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		options []middleware.StandardHttpStatusCoeOption
+		status  int
+		success bool
+		preview int
+	}{
+		{"success replacement", []middleware.StandardHttpStatusCoeOption{middleware.WithStatusSuccessCodes(200), middleware.WithStatusSuccessCodes(404)}, 200, false, 4096},
+		{"custom success", []middleware.StandardHttpStatusCoeOption{middleware.WithStatusSuccessCodes(200), middleware.WithStatusSuccessCodes(404)}, 404, true, 0},
+		{"restore 2xx", []middleware.StandardHttpStatusCoeOption{middleware.WithStatusSuccessCodes(404), middleware.WithStatusSuccessCodes()}, 201, true, 0},
+		{"restore excludes custom", []middleware.StandardHttpStatusCoeOption{middleware.WithStatusSuccessCodes(404), middleware.WithStatusSuccessCodes()}, 404, false, 4096},
+		{"preview replacement", []middleware.StandardHttpStatusCoeOption{middleware.WithStatusBodyPreviewSize(2), middleware.WithStatusBodyPreviewSize(8)}, 500, false, 8},
+		{"restore preview default", []middleware.StandardHttpStatusCoeOption{middleware.WithStatusBodyPreviewSize(2), middleware.WithStatusBodyPreviewSize(0)}, 500, false, 4096},
+		{"combined", []middleware.StandardHttpStatusCoeOption{middleware.WithStatusSuccessCodes(201), middleware.WithStatusBodyPreviewSize(16)}, 200, false, 16},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newStatusMiddleware(t, tt.options...)
+			rsp := &http.Response{StatusCode: tt.status, Body: io.NopCloser(strings.NewReader(strings.Repeat("x", 5000)))}
+			defer rsp.Body.Close()
+			err := m.AfterDecode(nil, rsp, nil)
+			if tt.success {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			var statusErr *middleware.HttpStatusError
+			if !errors.As(err, &statusErr) || len(statusErr.Body) != tt.preview || !statusErr.BodyTruncated {
+				t.Fatalf("status or preview option ignored: %v", err)
+			}
+		})
+	}
+}
+
+func TestStandardHttpStatusCoeMiddlewareCachedPreviewReadFailure(t *testing.T) {
+	rsp := &http.Response{StatusCode: 502, Body: &traceFailingBody{}}
+	_, readErr := clientcore.GetHttpRspBody(rsp, 16)
+	if readErr == nil {
+		t.Fatal("expected read failure")
+	}
+	m := newStatusMiddleware(t, middleware.WithStatusBodyPreviewSize(2))
+	err := m.AfterDecode(nil, rsp, nil)
+	var statusErr *middleware.HttpStatusError
+	if !errors.As(err, &statusErr) || !errors.Is(err, readErr) || errors.Is(err, clientcore.ErrHttpResponseBodyTooLarge) || string(statusErr.Body) != "pa" {
+		t.Fatalf("cached preview lost original read error: %v", err)
+	}
+}
+
+func TestStandardHttpStatusCoeMiddlewareReplacedResponsePreview(t *testing.T) {
+	for _, coreLimit := range []bool{false, true} {
+		t.Run(fmt.Sprintf("coreLimit=%t", coreLimit), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = io.WriteString(w, "original response")
+			}))
+			defer server.Close()
+			source := &previewResponseBody{Reader: strings.NewReader(strings.Repeat("x", 1<<20))}
+			status := newStatusMiddleware(t, middleware.WithStatusBodyPreviewSize(4))
+			options := []clientcore.ClientCoreOption{
+				clientcore.WithHttpMiddlewares("replace", traceObserver{after: func(_ *http.Request, rsp *http.Response, err error) error {
+					rsp.Body = source
+					return err
+				}}),
+				clientcore.WithHttpMiddlewares("status", status),
+			}
+			if coreLimit {
+				options = append(options, clientcore.WithMaxResponseBodySize(2))
+			}
+			client, err := clientcore.NewClientCore(options...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = client.HttpGet(context.Background(), server.URL, nil, nil)
+			var statusErr *middleware.HttpStatusError
+			if !errors.As(err, &statusErr) || errors.Is(err, clientcore.ErrHttpResponseBodyTooLarge) != coreLimit {
+				t.Fatalf("operation classification changed: %v", err)
+			}
+			if string(statusErr.Body) != "xxxx" || !statusErr.BodyTruncated || source.read != 5 || source.closed != 1 {
+				t.Fatalf("replacement read=%d closed=%d or incorrect preview", source.read, source.closed)
+			}
+		})
 	}
 }

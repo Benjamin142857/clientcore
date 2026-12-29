@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Private security report / 私密安全报告
+    url: https://github.com/Benjamin142857/clientcore/security/advisories/new
+    about: Use when private reporting is enabled; see SECURITY.md for alternatives.

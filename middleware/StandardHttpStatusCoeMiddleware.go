@@ -2,7 +2,6 @@
 package middleware
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,12 +9,10 @@ import (
 	"github.com/Benjamin142857/clientcore"
 )
 
-const maxStatusBodyPreview = 4 << 10
-
 var ErrHttpStatus = fmt.Errorf("%w: unexpected HTTP status", clientcore.ErrClientCoreError)
 
 // HttpStatusError preserves response metadata and the operation's original error.
-// Body contains at most 4 KiB and may be partial when reading failed.
+// Body is bounded by the configured preview size (4 KiB by default).
 type HttpStatusError struct {
 	StatusCode    int
 	Header        http.Header
@@ -42,48 +39,108 @@ func (e *HttpStatusError) Unwrap() []error {
 // Initialize it with NewStandardHttpStatusCoeMiddleware and register it with
 // WithHttpMiddlewares. An initialized instance is safe to share across calls.
 type StandardHttpStatusCoeMiddleware struct {
+	maxBodyPreviewSize int64
 	successStatusCodes map[int]bool
 }
 
 var _ clientcore.HttpMiddleware = (*StandardHttpStatusCoeMiddleware)(nil)
 
-// NewStandardHttpStatusCoeMiddleware accepts exactly the supplied status codes.
-// With no codes, it accepts all 2xx responses (200 through 299).
-func NewStandardHttpStatusCoeMiddleware(codes ...int) *StandardHttpStatusCoeMiddleware {
-	if len(codes) == 0 {
-		codes = make([]int, 100)
-		for i := range codes {
-			codes[i] = http.StatusOK + i
+type StandardHttpStatusCoeOption func(*StandardHttpStatusCoeMiddleware)
+
+// WithStatusSuccessCodes replaces the success set. No codes restores all 2xx.
+// The supplied slice is copied when the option is applied.
+func WithStatusSuccessCodes(codes ...int) StandardHttpStatusCoeOption {
+	return func(m *StandardHttpStatusCoeMiddleware) {
+		m.successStatusCodes = make(map[int]bool)
+		if len(codes) == 0 {
+			for code := 200; code < 300; code++ {
+				m.successStatusCodes[code] = true
+			}
+			return
+		}
+		for _, code := range codes {
+			m.successStatusCodes[code] = true
 		}
 	}
-	m := &StandardHttpStatusCoeMiddleware{successStatusCodes: make(map[int]bool, len(codes))}
-	for _, code := range codes {
-		m.successStatusCodes[code] = true
-	}
-	return m
 }
 
-func (*StandardHttpStatusCoeMiddleware) BeforeRequest(context.Context, *http.Request) error {
+// WithStatusBodyPreviewSize bounds response previews. Zero uses 4 KiB;
+// negative sizes are rejected by the constructor.
+func WithStatusBodyPreviewSize(size int64) StandardHttpStatusCoeOption {
+	return func(m *StandardHttpStatusCoeMiddleware) { m.maxBodyPreviewSize = size }
+}
+
+// NewStandardHttpStatusCoeMiddleware defaults to all 2xx and a 4 KiB preview.
+// Options are construction-only and later options override earlier ones.
+func NewStandardHttpStatusCoeMiddleware(options ...StandardHttpStatusCoeOption) (*StandardHttpStatusCoeMiddleware, error) {
+	m := &StandardHttpStatusCoeMiddleware{}
+	WithStatusSuccessCodes()(m)
+	for _, option := range options {
+		if option == nil {
+			return nil, fmt.Errorf("[%w]: nil status middleware option", clientcore.ErrInvalidConfig)
+		}
+		option(m)
+	}
+	if m.maxBodyPreviewSize < 0 {
+		return nil, fmt.Errorf("[%w]: status body preview size must not be negative", clientcore.ErrInvalidConfig)
+	}
+	if m.maxBodyPreviewSize == 0 {
+		m.maxBodyPreviewSize = clientcore.DefaultHttpStatusBodyPreviewSize
+	}
+	return m, nil
+}
+
+func (m *StandardHttpStatusCoeMiddleware) BeforeRequest(*http.Request) error {
+	if m == nil || m.successStatusCodes == nil || m.maxBodyPreviewSize <= 0 {
+		return fmt.Errorf("[%w]: use NewStandardHttpStatusCoeMiddleware to initialize the middleware", clientcore.ErrInvalidConfig)
+	}
 	return nil
 }
 
-func (m *StandardHttpStatusCoeMiddleware) AfterDecode(_ context.Context, _ *http.Request, rsp *http.Response, err error) error {
-	if rsp == nil || m.successStatusCodes[rsp.StatusCode] {
+func (m *StandardHttpStatusCoeMiddleware) AfterDecode(_ *http.Request, rsp *http.Response, err error) error {
+	if rsp == nil {
 		return err
 	}
-	body, readErr := clientcore.GetHttpRspBody(rsp, 0)
-	if readErr != nil && !errors.Is(err, readErr) {
-		err = errors.Join(err, readErr)
+	if configErr := m.BeforeRequest(nil); configErr != nil {
+		return errors.Join(err, configErr)
 	}
-	truncated := readErr != nil || len(body) > maxStatusBodyPreview
-	if len(body) > maxStatusBodyPreview {
-		body = body[:maxStatusBodyPreview]
+	if m.successStatusCodes[rsp.StatusCode] {
+		return err
 	}
+	body, readErr := clientcore.GetHttpRspBody(rsp, m.maxBodyPreviewSize)
+	if cause := bodyPreviewReadError(readErr); cause != nil && !errors.Is(err, cause) {
+		err = errors.Join(err, cause)
+	}
+	truncated := readErr != nil
 	return &HttpStatusError{
 		StatusCode:    rsp.StatusCode,
 		Header:        rsp.Header.Clone(),
-		Body:          append([]byte(nil), body...),
+		Body:          body,
 		BodyTruncated: truncated,
 		Cause:         err,
+	}
+}
+
+// Preview overflow is diagnostic; other errors joined to it remain significant.
+func bodyPreviewReadError(err error) error {
+	if err == clientcore.ErrHttpResponseBodyTooLarge {
+		return nil
+	}
+	if !errors.Is(err, clientcore.ErrHttpResponseBodyTooLarge) {
+		return err
+	}
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() []error }:
+		var causes []error
+		for _, cause := range wrapped.Unwrap() {
+			if cause = bodyPreviewReadError(cause); cause != nil {
+				causes = append(causes, cause)
+			}
+		}
+		return errors.Join(causes...)
+	case interface{ Unwrap() error }:
+		return bodyPreviewReadError(wrapped.Unwrap())
+	default:
+		return nil
 	}
 }
