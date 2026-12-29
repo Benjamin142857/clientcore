@@ -2,15 +2,24 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"time"
 )
 
 type ClientConfig struct {
+	Header              map[string]string
 	Timeout             time.Duration
 	MaxResponseBodySize int64
 }
 
 type ClientConfigOption func(*ClientConfig)
+
+// WithHeader replaces the configured headers with a copy of header.
+func WithHeader(header map[string]string) ClientConfigOption {
+	return func(cfg *ClientConfig) {
+		cfg.Header = maps.Clone(header)
+	}
+}
 
 func WithTimeout(timeout time.Duration) ClientConfigOption {
 	return func(cfg *ClientConfig) {

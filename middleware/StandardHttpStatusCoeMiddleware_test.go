@@ -14,7 +14,7 @@ import (
 	"github.com/Benjamin142857/clientcore/middleware"
 )
 
-func TestStatusCode(t *testing.T) {
+func TestStandardHttpStatusCoeMiddleware(t *testing.T) {
 	for _, tt := range []struct {
 		name          string
 		status        int
@@ -28,6 +28,7 @@ func TestStatusCode(t *testing.T) {
 		{"created", 201, `{}`, false, 0, nil, false},
 		{"uncommon success", 299, `{}`, false, 0, nil, false},
 		{"no content", 204, "", false, 0, nil, false},
+		{"success boundary", 300, `{}`, false, 0, nil, false},
 		{"success malformed", 200, "bad JSON", false, 0, clientcore.ErrHttpDecodeResponseError, false},
 		{"JSON error", 500, `{}`, false, 0, nil, false},
 		{"HTML error", 502, "<html>bad gateway</html>", false, 0, clientcore.ErrHttpDecodeResponseError, false},
@@ -42,7 +43,7 @@ func TestStatusCode(t *testing.T) {
 				_, _ = io.WriteString(w, tt.body)
 			}))
 			defer server.Close()
-			options := []clientcore.ClientCoreOption{clientcore.WithHttpMiddlewares("status", middleware.StatusCode{})}
+			options := []clientcore.ClientCoreOption{clientcore.WithHttpMiddlewares("status", middleware.NewStandardHttpStatusCoeMiddleware())}
 			if tt.limit > 0 {
 				options = append(options, clientcore.WithMaxResponseBodySize(tt.limit))
 			}
@@ -86,22 +87,65 @@ func TestStatusCode(t *testing.T) {
 	}
 }
 
-func TestStatusCodeNoResponse(t *testing.T) {
+func TestStandardHttpStatusCoeMiddlewareNoResponse(t *testing.T) {
 	want := errors.New("request failed")
-	err := (middleware.StatusCode{}).AfterDecode(context.Background(), nil, nil, want)
+	err := middleware.NewStandardHttpStatusCoeMiddleware().AfterDecode(context.Background(), nil, nil, want)
 	if err != want {
 		t.Fatalf("original error replaced: %v", err)
 	}
 }
 
-func TestStatusCodePreservesReadFailure(t *testing.T) {
+func TestStandardHttpStatusCoeMiddlewareCustomCodes(t *testing.T) {
+	codes := []int{http.StatusAccepted, http.StatusNotFound, http.StatusNotFound}
+	m := middleware.NewStandardHttpStatusCoeMiddleware(codes...)
+	codes[0] = http.StatusOK
+	for _, tt := range []struct {
+		name    string
+		status  int
+		body    string
+		success bool
+		cause   error
+	}{
+		{"custom success", http.StatusAccepted, `{}`, true, nil},
+		{"non-2xx success", http.StatusNotFound, `{}`, true, nil},
+		{"custom success preserves decode error", http.StatusNotFound, "bad JSON", true, clientcore.ErrHttpDecodeResponseError},
+		{"200 excluded", http.StatusOK, `{}`, false, nil},
+		{"201 excluded", http.StatusCreated, `{}`, false, nil},
+		{"unlisted failure", http.StatusInternalServerError, `{}`, false, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			defer server.Close()
+			client, err := clientcore.NewClientCore(clientcore.WithHttpMiddlewares("status", m))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var value any
+			err = client.HttpGet(context.Background(), server.URL, nil, &value)
+			if errors.Is(err, middleware.ErrHttpStatus) == tt.success {
+				t.Fatalf("status=%d success=%v error=%v", tt.status, tt.success, err)
+			}
+			if tt.success && tt.cause == nil && err != nil {
+				t.Fatalf("accepted status returned error: %v", err)
+			}
+			if tt.cause != nil && !errors.Is(err, tt.cause) {
+				t.Fatalf("cause lost: %v", err)
+			}
+		})
+	}
+}
+
+func TestStandardHttpStatusCoeMiddlewarePreservesReadFailure(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", "100")
 		w.WriteHeader(http.StatusBadGateway)
 		_, _ = io.WriteString(w, "partial")
 	}))
 	defer server.Close()
-	client, err := clientcore.NewClientCore(clientcore.WithHttpMiddlewares("status", middleware.StatusCode{}))
+	client, err := clientcore.NewClientCore(clientcore.WithHttpMiddlewares("status", middleware.NewStandardHttpStatusCoeMiddleware()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +164,7 @@ func TestSharedClientConcurrentRequests(t *testing.T) {
 		_, _ = fmt.Fprintf(w, `{"id":%q}`, req.URL.Query().Get("id"))
 	}))
 	defer server.Close()
-	client, err := clientcore.NewClientCore(clientcore.WithHttpMiddlewares("status", middleware.StatusCode{}))
+	client, err := clientcore.NewClientCore(clientcore.WithHttpMiddlewares("status", middleware.NewStandardHttpStatusCoeMiddleware(http.StatusOK)))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	neturl "net/url"
 
@@ -36,6 +37,7 @@ func (c *ClientCore) HttpSend(ctx context.Context, method, url string, query int
 		return fmt.Errorf("[%w]: use NewClientCore to initialize the client", ErrInvalidConfig)
 	}
 	cfg := *c.defaultConfig
+	cfg.Header = maps.Clone(cfg.Header)
 	for _, option := range options {
 		if option == nil {
 			return fmt.Errorf("[%w]: nil request option", ErrInvalidConfig)
@@ -86,6 +88,12 @@ func (c *ClientCore) HttpSend(ctx context.Context, method, url string, query int
 		}
 	}()
 
+	// config
+	_client := &http.Client{Timeout: cfg.Timeout}
+	for key, value := range cfg.Header {
+		httpReq.Header.Set(key, value)
+	}
+
 	// middleware
 	for _, _m := range c.httpMiddlewares {
 		err = _m.middleware.BeforeRequest(ctx, httpReq)
@@ -102,8 +110,6 @@ func (c *ClientCore) HttpSend(ctx context.Context, method, url string, query int
 			}
 		}()
 	}
-
-	_client := &http.Client{Timeout: cfg.Timeout}
 
 	// do request
 	httpRsp, err = _client.Do(httpReq)

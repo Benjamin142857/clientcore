@@ -50,6 +50,14 @@ func NewClientCore(options ...ClientCoreOption) (*ClientCore, error) {
 
 type ClientCoreOption func(*ClientCore)
 
+// WithHeader sets default request headers, copied when the option is applied.
+// Request headers override the JSON Content-Type default before middleware runs.
+func WithHeader(header map[string]string) ClientCoreOption {
+	return func(core *ClientCore) {
+		config.WithHeader(header)(core.defaultConfig)
+	}
+}
+
 // WithTimeout 客户端调用超时时间
 // It covers HTTP execution and body reads, not encoding, decoding or middleware.
 // Zero disables the client timeout; a negative duration is invalid.

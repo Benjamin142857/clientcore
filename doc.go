@@ -18,7 +18,11 @@
 // match ErrHttpTimeout while preserving their original error chains.
 //
 // Requests with a JSON payload default to Content-Type application/json before
-// middleware runs. Passing a nil response destination skips JSON decoding but
+// middleware runs. WithHeader sets default headers; config.WithHeader replaces
+// that header set for one call (nil clears it). Header maps are copied when
+// options are applied. Configured headers override the JSON Content-Type default,
+// and middleware may override them again.
+// Passing a nil response destination skips JSON decoding but
 // still reads, limits and closes the response body. HEAD, 204 and 205 responses
 // also skip decoding. Other empty responses fail when JSON decoding is requested.
 //
@@ -30,8 +34,10 @@
 // to each response and must be accessed sequentially.
 //
 // HTTP status codes do not produce errors by themselves. The optional
-// middleware.StatusCode middleware accepts all 2xx responses and reports other
-// statuses. Default net/http redirect behavior is retained: redirects occur
+// middleware.StandardHttpStatusCoeMiddleware accepts all 2xx responses by default.
+// Initialize it with middleware.NewStandardHttpStatusCoeMiddleware; supplying
+// codes replaces the default success set. Other statuses produce HttpStatusError.
+// Default net/http redirect behavior is retained: redirects occur
 // inside Do, so middleware runs once for the SDK call, not once per redirect.
 // Client/transport injection and custom redirect configuration are deferred.
 package clientcore

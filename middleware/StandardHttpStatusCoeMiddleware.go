@@ -38,18 +38,37 @@ func (e *HttpStatusError) Unwrap() []error {
 	return []error{ErrHttpStatus, e.Cause}
 }
 
-// StatusCode accepts all 2xx responses. It is stateless and safe to share.
-// Register it with WithHttpMiddlewares; it is not installed automatically.
-type StatusCode struct{}
+// StandardHttpStatusCoeMiddleware checks response codes against its success set.
+// Initialize it with NewStandardHttpStatusCoeMiddleware and register it with
+// WithHttpMiddlewares. An initialized instance is safe to share across calls.
+type StandardHttpStatusCoeMiddleware struct {
+	successStatusCodes map[int]bool
+}
 
-var _ clientcore.HttpMiddleware = StatusCode{}
+var _ clientcore.HttpMiddleware = (*StandardHttpStatusCoeMiddleware)(nil)
 
-func (StatusCode) BeforeRequest(context.Context, *http.Request) error {
+// NewStandardHttpStatusCoeMiddleware accepts exactly the supplied status codes.
+// With no codes, it accepts all 2xx responses (200 through 299).
+func NewStandardHttpStatusCoeMiddleware(codes ...int) *StandardHttpStatusCoeMiddleware {
+	if len(codes) == 0 {
+		codes = make([]int, 100)
+		for i := range codes {
+			codes[i] = http.StatusOK + i
+		}
+	}
+	m := &StandardHttpStatusCoeMiddleware{successStatusCodes: make(map[int]bool, len(codes))}
+	for _, code := range codes {
+		m.successStatusCodes[code] = true
+	}
+	return m
+}
+
+func (*StandardHttpStatusCoeMiddleware) BeforeRequest(context.Context, *http.Request) error {
 	return nil
 }
 
-func (StatusCode) AfterDecode(_ context.Context, _ *http.Request, rsp *http.Response, err error) error {
-	if rsp == nil || (rsp.StatusCode >= 200 && rsp.StatusCode < 300) {
+func (m *StandardHttpStatusCoeMiddleware) AfterDecode(_ context.Context, _ *http.Request, rsp *http.Response, err error) error {
+	if rsp == nil || m.successStatusCodes[rsp.StatusCode] {
 		return err
 	}
 	body, readErr := clientcore.GetHttpRspBody(rsp, 0)
