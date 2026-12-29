@@ -52,6 +52,8 @@ type ClientCoreOption func(*ClientCore)
 
 // WithHeader sets default request headers, copied when the option is applied.
 // Request headers override the JSON Content-Type default before middleware runs.
+// Names must be unique ignoring case. Host sets http.Request.Host before
+// middleware runs; it does not change the connection address or TLS server name.
 func WithHeader(header map[string]string) ClientCoreOption {
 	return func(core *ClientCore) {
 		config.WithHeader(header)(core.defaultConfig)

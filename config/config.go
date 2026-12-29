@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 )
 
@@ -15,6 +16,8 @@ type ClientConfig struct {
 type ClientConfigOption func(*ClientConfig)
 
 // WithHeader replaces the configured headers with a copy of header.
+// Header names must be unique ignoring case. Host sets http.Request.Host before
+// middleware runs; other names populate http.Request.Header.
 func WithHeader(header map[string]string) ClientConfigOption {
 	return func(cfg *ClientConfig) {
 		cfg.Header = maps.Clone(header)
@@ -39,6 +42,14 @@ func (c *ClientConfig) IsValid() error {
 	}
 	if c.MaxResponseBodySize < 0 {
 		return fmt.Errorf("response body limit must not be negative")
+	}
+	headerNames := make(map[string]bool, len(c.Header))
+	for name := range c.Header {
+		name = strings.ToLower(name)
+		if headerNames[name] {
+			return fmt.Errorf("duplicate header name ignoring case: %q", name)
+		}
+		headerNames[name] = true
 	}
 	return nil
 }

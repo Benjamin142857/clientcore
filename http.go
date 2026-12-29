@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	neturl "net/url"
+	"strings"
 
 	"github.com/Benjamin142857/clientcore/config"
 	querystring "github.com/google/go-querystring/query"
@@ -91,6 +92,10 @@ func (c *ClientCore) HttpSend(ctx context.Context, method, url string, query int
 	// config
 	_client := &http.Client{Timeout: cfg.Timeout}
 	for key, value := range cfg.Header {
+		if strings.EqualFold(key, "Host") {
+			httpReq.Host = value
+			continue
+		}
 		httpReq.Header.Set(key, value)
 	}
 

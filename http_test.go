@@ -169,7 +169,14 @@ func TestRequestConfigValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, option := range []config.ClientConfigOption{nil, config.WithTimeout(-time.Second)} {
+	for _, option := range []config.ClientConfigOption{
+		nil,
+		config.WithTimeout(-time.Second),
+		config.WithHeader(map[string]string{"X-Token": "first", "x-token": "second"}),
+		func(cfg *config.ClientConfig) {
+			cfg.Header = map[string]string{"X-Token": "same", "x-token": "same"}
+		},
+	} {
 		err := client.HttpGet(context.Background(), "http://example.invalid", nil, nil, option)
 		if !errors.Is(err, ErrInvalidConfig) || called {
 			t.Fatalf("invalid config reached middleware: called=%v err=%v", called, err)
@@ -438,5 +445,66 @@ func TestHttpHeadersConcurrentRequests(t *testing.T) {
 	}
 	if _, ok := client.defaultConfig.Header["X-Request"]; ok {
 		t.Fatalf("request mutated defaults: %v", client.defaultConfig.Header)
+	}
+}
+
+func TestHttpHostHeader(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_ = json.NewEncoder(w).Encode(req.Host)
+	}))
+	defer server.Close()
+	serverURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name       string
+		header     map[string]string
+		options    []config.ClientConfigOption
+		beforeHost string
+		override   string
+		reset      bool
+		want       string
+	}{
+		{"URL default", nil, nil, serverURL.Host, "", false, serverURL.Host},
+		{"configured host", map[string]string{"Host": "configured.example"}, nil, "configured.example", "", false, "configured.example"},
+		{"lowercase host", map[string]string{"host": "lower.example"}, nil, "lower.example", "", false, "lower.example"},
+		{"uppercase host", map[string]string{"HOST": "upper.example"}, nil, "upper.example", "", false, "upper.example"},
+		{"empty host", map[string]string{"Host": ""}, nil, "", "", false, serverURL.Host},
+		{"request overrides default", map[string]string{"Host": "default.example"}, []config.ClientConfigOption{config.WithHeader(map[string]string{"host": "request.example"})}, "request.example", "", false, "request.example"},
+		{"request clears defaults", map[string]string{"Host": "default.example"}, []config.ClientConfigOption{config.WithHeader(nil)}, serverURL.Host, "", false, serverURL.Host},
+		{"middleware overrides host", map[string]string{"Host": "configured.example"}, nil, "configured.example", "middleware.example", false, "middleware.example"},
+		{"middleware restores URL host", map[string]string{"Host": "configured.example"}, nil, "configured.example", "", true, serverURL.Host},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client, err := NewClientCore(
+				WithHeader(tt.header),
+				WithHttpMiddlewares("host", testHttpMiddleware{before: func(req *http.Request) error {
+					if req.Host != tt.beforeHost {
+						t.Errorf("middleware Host=%q, want=%q", req.Host, tt.beforeHost)
+					}
+					if _, ok := req.Header["Host"]; ok {
+						t.Error("Host must be stored in Request.Host only")
+					}
+					if req.URL.Host != serverURL.Host {
+						t.Errorf("connection address changed: %q", req.URL.Host)
+					}
+					if tt.override != "" || tt.reset {
+						req.Host = tt.override
+					}
+					return nil
+				}}),
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var host string
+			if err := client.HttpGet(context.Background(), server.URL, nil, &host, tt.options...); err != nil {
+				t.Fatal(err)
+			}
+			if host != tt.want {
+				t.Fatalf("server Host=%q, want=%q", host, tt.want)
+			}
+		})
 	}
 }

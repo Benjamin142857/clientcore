@@ -22,6 +22,24 @@
 // that header set for one call (nil clears it). Header maps are copied when
 // options are applied. Configured headers override the JSON Content-Type default,
 // and middleware may override them again.
+// Header names must be unique ignoring case, even when their values are equal;
+// conflicting names are rejected as ErrInvalidConfig before middleware runs.
+//
+// Header options populate http.Request.Header, except Host (case-insensitive),
+// which sets http.Request.Host for the HTTP Host or HTTP/2 authority before
+// middleware runs. Middleware may override it again or clear it to use URL.Host.
+// An empty configured Host also uses URL.Host. This does not change the
+// connection address or TLS server name. Content-Length,
+// Transfer-Encoding and Trailer follow net/http's dedicated request fields and
+// transport rules; setting their Header entries does not configure those fields.
+// Changing Content-Type or Content-Encoding does not change JSON encoding or
+// compress the request body. Accept does not change the JSON response decoder.
+//
+// The default Transport automatically decompresses gzip only when it requested
+// gzip itself. Explicitly setting Accept-Encoding: gzip disables that automatic
+// decompression, and this package adds no decompression of its own. Use
+// Accept-Encoding: identity to request an uncompressed response.
+//
 // Passing a nil response destination skips JSON decoding but
 // still reads, limits and closes the response body. HEAD, 204 and 205 responses
 // also skip decoding. Other empty responses fail when JSON decoding is requested.
@@ -39,5 +57,7 @@
 // codes replaces the default success set. Other statuses produce HttpStatusError.
 // Default net/http redirect behavior is retained: redirects occur
 // inside Do, so middleware runs once for the SDK call, not once per redirect.
+// net/http filters known sensitive headers on redirects according to its domain
+// rules; custom credentials such as X-API-Key do not receive the same filtering.
 // Client/transport injection and custom redirect configuration are deferred.
 package clientcore

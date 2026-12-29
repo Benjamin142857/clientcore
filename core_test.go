@@ -18,6 +18,7 @@ func TestNewClientCoreValidation(t *testing.T) {
 		{"duplicate", []ClientCoreOption{WithHttpMiddlewares("same", testHttpMiddleware{}), WithHttpMiddlewares("same", testHttpMiddleware{})}},
 		{"negative timeout", []ClientCoreOption{WithTimeout(-time.Second)}},
 		{"negative limit", []ClientCoreOption{WithMaxResponseBodySize(-1)}},
+		{"conflicting headers", []ClientCoreOption{WithHeader(map[string]string{"X-Token": "first", "x-token": "second"})}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			client, err := NewClientCore(tt.opts...)
