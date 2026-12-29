@@ -4,13 +4,20 @@ All notable changes are recorded here. This file follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) categories and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-所有重要变化统一维护于本文件；发布前将 Unreleased 中的条目归入实际版本及发布日期。
-No version or release date is invented for the existing untagged history.
+所有重要变化统一维护于本文件；后续变化先记录在 Unreleased，发布时归入对应版本。
 
 ## Unreleased
 
-The current working tree is being prepared for the first stable release.
-The following entries describe the accumulated implementation, not a released tag.
+No changes recorded yet.
+
+## 1.0.0 - 2026-12-29
+
+First stable release, prepared from commit
+[`66f1473`](https://github.com/Benjamin142857/clientcore/commit/66f1473ced8e621effc6429f14f988e3f04c2e34).
+This entry records the release contents; the version tag and GitHub release are
+published separately.
+
+首个稳定版本，发布基线为 `66f1473`；以下汇总初始功能与修复，兼容性变化以早期未发布版本为参照。
 
 ### Added
 
@@ -35,6 +42,9 @@ The following entries describe the accumulated implementation, not a released ta
   GitHub contribution templates, CI/dependency-update configuration and SVG logo.
 
 ### Changed
+
+The following API changes apply to users of early, untagged development revisions;
+they are included in the initial stable API, not changes from an earlier stable release.
 
 - **Breaking:** middleware hooks now use only the request context:
   `BeforeRequest(*http.Request) error` and
@@ -67,9 +77,5 @@ The following entries describe the accumulated implementation, not a released ta
   failure metadata; omit raw content after redaction failure.
 - Reject ambiguous header names differing only in case and isolate per-call maps.
 
-## Release Procedure
-
-Keep changes under Unreleased until a reviewed release commit exists. At release,
-create a version heading with the real date, summarize compatibility changes,
-add compare links to real tags, and leave an empty Unreleased section for new work.
+Release maintenance steps are documented in [CONTRIBUTING.md](CONTRIBUTING.md#maintainer-release-review).
 Early commit messages such as `v2` are not treated as semantic version releases.
