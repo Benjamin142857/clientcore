@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestIsNil(t *testing.T) {
@@ -289,5 +290,142 @@ func BenchmarkGetHttpRspBodyCachedPreview(b *testing.B) {
 		if len(data) != 4<<10 || !errors.Is(err, ErrHttpResponseBodyTooLarge) {
 			b.Fatalf("preview length=%d error=%v", len(data), err)
 		}
+	}
+}
+
+type requestReadCloser struct {
+	io.Reader
+	closes int
+}
+
+func (b *requestReadCloser) Close() error { b.closes++; return nil }
+
+func TestGetHttpReqBodyUsesCopyWithoutConsumingBody(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		body     string
+		limit    int64
+		want     string
+		tooLarge bool
+	}{
+		{"below", "abc", 4, "abc", false},
+		{"exact", "abcd", 4, "abcd", false},
+		{"above", "abcde", 4, "abcd", true},
+		{"unlimited", "abcde", 0, "abcde", false},
+		{"max int64", "abcde", 1<<63 - 1, "abcde", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodPost, "http://example.com", strings.NewReader(tt.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				data, readErr := GetHttpReqBody(req, tt.limit)
+				if string(data) != tt.want || errors.Is(readErr, ErrHttpRequestBodyTooLarge) != tt.tooLarge {
+					t.Fatalf("data=%q overflow=%v err=%v, want=%q overflow=%v", data, errors.Is(readErr, ErrHttpResponseBodyTooLarge), readErr, tt.want, tt.tooLarge)
+				}
+				if tt.tooLarge && (!strings.Contains(readErr.Error(), fmt.Sprintf("%d bytes", tt.limit)) || !strings.Contains(readErr.Error(), "request body") || errors.Is(readErr, ErrHttpResponseBodyTooLarge)) {
+					t.Fatalf("size error text = %v", readErr)
+				}
+				if !tt.tooLarge && readErr != nil {
+					t.Fatalf("unexpected error: %v", readErr)
+				}
+				data[0] = 'X' // returned slice must not affect replay
+			}
+			sent, err := io.ReadAll(req.Body)
+			if err != nil || string(sent) != tt.body {
+				t.Fatalf("outgoing body consumed: %q err=%v", sent, err)
+			}
+		})
+	}
+}
+
+func TestGetHttpReqBodyNonReplayableStreamPreserved(t *testing.T) {
+	source := &requestReadCloser{Reader: strings.NewReader("abcdefghij")}
+	req := &http.Request{Method: http.MethodPost, Body: source} // GetBody is nil
+
+	data, err := GetHttpReqBody(req, 4)
+	if string(data) != "abcd" || !errors.Is(err, ErrHttpRequestBodyTooLarge) || errors.Is(err, ErrHttpResponseBodyTooLarge) {
+		t.Fatalf("preview=%q err=%v", data, err)
+	}
+	data[0] = 'Z'
+	// Repeat smaller/larger reads on non-replayable stream without losing bytes.
+	again, err := GetHttpReqBody(req, 2)
+	if string(again) != "ab" || !errors.Is(err, ErrHttpRequestBodyTooLarge) || errors.Is(err, ErrHttpResponseBodyTooLarge) {
+		t.Fatalf("second preview=%q err=%v", again, err)
+	}
+	full, err := io.ReadAll(req.Body)
+	if err != nil || string(full) != "abcdefghij" {
+		t.Fatalf("full outgoing body lost: %q err=%v", full, err)
+	}
+	if source.closes != 0 {
+		t.Fatalf("original body closed early: %d", source.closes)
+	}
+	if err := req.Body.Close(); err != nil || source.closes != 1 {
+		t.Fatalf("close not propagated: %v closes=%d", err, source.closes)
+	}
+
+	// Unlimited non-replayable read also restores the complete stream.
+	source2 := &requestReadCloser{Reader: strings.NewReader("123456")}
+	req2 := &http.Request{Body: source2}
+	all, err := GetHttpReqBody(req2, 0)
+	if err != nil || string(all) != "123456" {
+		t.Fatalf("unlimited read = %q err=%v", all, err)
+	}
+	full2, err := io.ReadAll(req2.Body)
+	if err != nil || string(full2) != "123456" {
+		t.Fatalf("unlimited read consumed body: %q err=%v", full2, err)
+	}
+}
+
+func TestGetHttpReqBodyLimitsAndInvalidInputs(t *testing.T) {
+	if _, err := GetHttpReqBody(nil, 0); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("nil request error = %v", err)
+	}
+	source := &requestReadCloser{Reader: strings.NewReader("payload")}
+	req := &http.Request{Body: source}
+	if _, err := GetHttpReqBody(req, -1); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("negative limit error = %v", err)
+	}
+	if source.closes != 0 || req.Body != source {
+		t.Fatalf("negative limit touched body: closes=%d", source.closes)
+	}
+	for _, body := range []io.ReadCloser{nil, http.NoBody} {
+		r := &http.Request{Body: body}
+		data, err := GetHttpReqBody(r, 4)
+		if len(data) != 0 || err != nil {
+			t.Fatalf("empty request body = %q, %v", data, err)
+		}
+	}
+
+	// GetBody errors are preserved and do not affect req.Body.
+	wantErr := errors.New("copy unavailable")
+	req, err := http.NewRequest(http.MethodPost, "http://example.com", strings.NewReader("original"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalBody := req.Body
+	req.GetBody = func() (io.ReadCloser, error) { return nil, wantErr }
+	if _, err := GetHttpReqBody(req, 4); !errors.Is(err, wantErr) {
+		t.Fatalf("GetBody error lost: %v", err)
+	}
+	if req.Body != originalBody {
+		t.Fatal("GetBody failure replaced req.Body")
+	}
+
+	// Typed-nil ReadCloser from GetBody must be treated as nil without calling Close/Read.
+	var typedNilRC *requestReadCloser
+	req.GetBody = func() (io.ReadCloser, error) { return typedNilRC, nil }
+	if data, err := GetHttpReqBody(req, 4); data != nil || err != nil {
+		t.Fatalf("typed nil copy = %q, %v", data, err)
+	}
+	// Partial copy read failure is returned together with the prefix, not hidden as overflow.
+	readErr := errors.New("broken copy")
+	req.GetBody = func() (io.ReadCloser, error) {
+		return io.NopCloser(io.MultiReader(strings.NewReader("part"), iotest.ErrReader(readErr))), nil
+	}
+	data, err := GetHttpReqBody(req, 16)
+	if string(data) != "part" || !errors.Is(err, readErr) || errors.Is(err, ErrHttpRequestBodyTooLarge) {
+		t.Fatalf("partial copy read = %q err=%v", data, err)
 	}
 }

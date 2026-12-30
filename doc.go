@@ -112,8 +112,23 @@
 // sensitive data and should only be enabled deliberately in controlled debugging.
 // See example/trace for stdout and OTLP/HTTP exporting and example-specific JSON
 // redaction. One span covers the SDK operation, including any redirects.
+// The optional middleware.StandardHttpDebugMiddleware prints request/response method or
+// status, URL, elapsed time, headers, bounded body strings and non-nil errors to
+// os.Stdout (or WithDebugWriter). AfterDecode always returns the incoming error
+// unchanged; preview overflow only marks truncation in the printed output.
+// NewStandardHttpDebugMiddleware rejects nil options, nil/typed nil writers and negative
+// body preview sizes; WithDebugBodyPreviewSize zero uses 4 KiB. Request inspection
+// uses GetBody copies and preserves non-replayable streams. Output is unredacted
+// (including credentials and query values), so enable it only for local debugging.
+//
 // WithStatusBodyPreviewSize configures status previews at construction; zero
 // selects 4 KiB. The constructor rejects negative sizes and nil options.
+// GetHttpReqBody is the non-destructive request counterpart for inspection. It
+// returns (bytes, error) like GetHttpRspBody and matches ErrHttpRequestBodyTooLarge
+// on overflow, but never truncates the outgoing stream: it reads a GetBody copy
+// (closing it) or splices consumed bytes back into a non-replayable req.Body. It
+// does not cache on req.Body; negative limits and nil requests fail with
+// ErrInvalidConfig before touching Body. Zero limit reads without a limit.
 // GetHttpRspBody applies a positive limit to each returned copy, including cached
 // reads. A smaller cached view returns a prefix and ErrHttpResponseBodyTooLarge,
 // preserving the original read error without changing cached data or errors.
@@ -124,12 +139,15 @@
 // discards its cache, so the first subsequent reader establishes a new limit.
 //
 // HTTP status codes do not produce errors by themselves. The optional
-// middleware.StandardHttpStatusCoeMiddleware accepts all 2xx responses by default.
-// Initialize it with middleware.NewStandardHttpStatusCoeMiddleware and handle its
+// middleware.StandardHttpStatusCodeMiddleware accepts all 2xx responses by default.
+// Initialize it with middleware.NewStandardHttpStatusCodeMiddleware and handle its
 // configuration error. WithStatusSuccessCodes replaces the default success set;
 // an empty list restores all 2xx. Options apply in order and later ones override
 // earlier ones. Settings are private and options are construction-only.
-// Other statuses produce HttpStatusError.
+// Other statuses produce HttpStatusError. Since v1.1.0 the primary names use the
+// Code spelling; the v1.0.0 StandardHttpStatusCoeMiddleware,
+// NewStandardHttpStatusCoeMiddleware and StandardHttpStatusCoeOption spellings
+// remain as deprecated aliases so v1.0.0 source compiles unchanged.
 // Default net/http redirect behavior is retained: redirects occur
 // inside Do, so middleware runs once for the SDK call, not once per redirect.
 // net/http filters known sensitive headers on redirects according to its domain

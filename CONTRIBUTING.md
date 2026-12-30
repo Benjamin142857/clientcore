@@ -17,9 +17,15 @@ go build ./...
 go test -count=1 ./...
 go vet ./...
 go test -race -count=1 ./...
-go run ./example/auth
-go run ./example/trace -body
+go -C example run ./auth
+go -C example run ./trace -body
 ```
+
+Examples live in the nested `example/` Go module (`replace` points to the parent
+checkout) so exporter dependencies such as `stdouttrace` stay out of the root
+module graph and `go get github.com/Benjamin142857/clientcore`. Root `go test ./...`
+does not traverse `example/`; build, vet and test examples from `example/` (or via
+`go -C example ...`) when you change example code.
 
 The race detector requires a supported platform and C toolchain. State any checks
 you could not run. Tests use local endpoints; real OTLP export is optional and

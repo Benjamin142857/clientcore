@@ -14,4 +14,7 @@ const (
 
 	// DefaultOtelBodyCaptureSize 默认调用链中间件请求体/响应体预览大小 (32KB)
 	DefaultOtelBodyCaptureSize int64 = 32 * 1024
+
+	// DefaultHttpDebugBodyPreviewSize 默认调试中间件请求/响应体打印上限 (16KB)
+	DefaultHttpDebugBodyPreviewSize int64 = 16 * 1024
 )

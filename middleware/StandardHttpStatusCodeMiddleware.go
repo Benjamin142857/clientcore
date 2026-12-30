@@ -9,7 +9,11 @@ import (
 	"github.com/Benjamin142857/clientcore"
 )
 
-var ErrHttpStatus = fmt.Errorf("%w: unexpected HTTP status", clientcore.ErrClientCoreError)
+var (
+	HttpStatusCode200Middleware, _ = NewStandardHttpStatusCodeMiddleware(WithStatusSuccessCodes(200))
+	HttpStatusCode2xxMiddleware, _ = NewStandardHttpStatusCodeMiddleware()
+	ErrHttpStatus                  = fmt.Errorf("%w: unexpected HTTP status", clientcore.ErrClientCoreError)
+)
 
 // HttpStatusError preserves response metadata and the operation's original error.
 // Body is bounded by the configured preview size (4 KiB by default).
@@ -35,22 +39,22 @@ func (e *HttpStatusError) Unwrap() []error {
 	return []error{ErrHttpStatus, e.Cause}
 }
 
-// StandardHttpStatusCoeMiddleware checks response codes against its success set.
-// Initialize it with NewStandardHttpStatusCoeMiddleware and register it with
+// StandardHttpStatusCodeMiddleware checks response codes against its success set.
+// Initialize it with NewStandardHttpStatusCodeMiddleware and register it with
 // WithHttpMiddlewares. An initialized instance is safe to share across calls.
-type StandardHttpStatusCoeMiddleware struct {
+type StandardHttpStatusCodeMiddleware struct {
 	maxBodyPreviewSize int64
 	successStatusCodes map[int]bool
 }
 
-var _ clientcore.HttpMiddleware = (*StandardHttpStatusCoeMiddleware)(nil)
+var _ clientcore.HttpMiddleware = (*StandardHttpStatusCodeMiddleware)(nil)
 
-type StandardHttpStatusCoeOption func(*StandardHttpStatusCoeMiddleware)
+type StandardHttpStatusCodeOption func(*StandardHttpStatusCodeMiddleware)
 
 // WithStatusSuccessCodes replaces the success set. No codes restores all 2xx.
 // The supplied slice is copied when the option is applied.
-func WithStatusSuccessCodes(codes ...int) StandardHttpStatusCoeOption {
-	return func(m *StandardHttpStatusCoeMiddleware) {
+func WithStatusSuccessCodes(codes ...int) StandardHttpStatusCodeOption {
+	return func(m *StandardHttpStatusCodeMiddleware) {
 		m.successStatusCodes = make(map[int]bool)
 		if len(codes) == 0 {
 			for code := 200; code < 300; code++ {
@@ -66,14 +70,14 @@ func WithStatusSuccessCodes(codes ...int) StandardHttpStatusCoeOption {
 
 // WithStatusBodyPreviewSize bounds response previews. Zero uses 4 KiB;
 // negative sizes are rejected by the constructor.
-func WithStatusBodyPreviewSize(size int64) StandardHttpStatusCoeOption {
-	return func(m *StandardHttpStatusCoeMiddleware) { m.maxBodyPreviewSize = size }
+func WithStatusBodyPreviewSize(size int64) StandardHttpStatusCodeOption {
+	return func(m *StandardHttpStatusCodeMiddleware) { m.maxBodyPreviewSize = size }
 }
 
-// NewStandardHttpStatusCoeMiddleware defaults to all 2xx and a 4 KiB preview.
+// NewStandardHttpStatusCodeMiddleware defaults to all 2xx and a 4 KiB preview.
 // Options are construction-only and later options override earlier ones.
-func NewStandardHttpStatusCoeMiddleware(options ...StandardHttpStatusCoeOption) (*StandardHttpStatusCoeMiddleware, error) {
-	m := &StandardHttpStatusCoeMiddleware{}
+func NewStandardHttpStatusCodeMiddleware(options ...StandardHttpStatusCodeOption) (*StandardHttpStatusCodeMiddleware, error) {
+	m := &StandardHttpStatusCodeMiddleware{}
 	WithStatusSuccessCodes()(m)
 	for _, option := range options {
 		if option == nil {
@@ -90,14 +94,14 @@ func NewStandardHttpStatusCoeMiddleware(options ...StandardHttpStatusCoeOption) 
 	return m, nil
 }
 
-func (m *StandardHttpStatusCoeMiddleware) BeforeRequest(*http.Request) error {
+func (m *StandardHttpStatusCodeMiddleware) BeforeRequest(*http.Request) error {
 	if m == nil || m.successStatusCodes == nil || m.maxBodyPreviewSize <= 0 {
-		return fmt.Errorf("[%w]: use NewStandardHttpStatusCoeMiddleware to initialize the middleware", clientcore.ErrInvalidConfig)
+		return fmt.Errorf("[%w]: use NewStandardHttpStatusCodeMiddleware to initialize the middleware", clientcore.ErrInvalidConfig)
 	}
 	return nil
 }
 
-func (m *StandardHttpStatusCoeMiddleware) AfterDecode(_ *http.Request, rsp *http.Response, err error) error {
+func (m *StandardHttpStatusCodeMiddleware) AfterDecode(_ *http.Request, rsp *http.Response, err error) error {
 	if rsp == nil {
 		return err
 	}
@@ -123,10 +127,10 @@ func (m *StandardHttpStatusCoeMiddleware) AfterDecode(_ *http.Request, rsp *http
 
 // Preview overflow is diagnostic; other errors joined to it remain significant.
 func bodyPreviewReadError(err error) error {
-	if err == clientcore.ErrHttpResponseBodyTooLarge {
+	if err == clientcore.ErrHttpResponseBodyTooLarge || err == clientcore.ErrHttpRequestBodyTooLarge {
 		return nil
 	}
-	if !errors.Is(err, clientcore.ErrHttpResponseBodyTooLarge) {
+	if !errors.Is(err, clientcore.ErrHttpResponseBodyTooLarge) && !errors.Is(err, clientcore.ErrHttpRequestBodyTooLarge) {
 		return err
 	}
 	switch wrapped := err.(type) {
@@ -143,4 +147,22 @@ func bodyPreviewReadError(err error) error {
 	default:
 		return nil
 	}
+}
+
+// StandardHttpStatusCoeMiddleware is the v1.0.0 spelling of
+// StandardHttpStatusCodeMiddleware, kept as an alias for source compatibility.
+// Deprecated: use StandardHttpStatusCodeMiddleware.
+type StandardHttpStatusCoeMiddleware = StandardHttpStatusCodeMiddleware
+
+// StandardHttpStatusCoeOption is the v1.0.0 spelling of StandardHttpStatusCodeOption,
+// kept as an alias for source compatibility.
+// Deprecated: use StandardHttpStatusCodeOption.
+type StandardHttpStatusCoeOption = StandardHttpStatusCodeOption
+
+// NewStandardHttpStatusCoeMiddleware is the v1.0.0 constructor spelling, kept for
+// source compatibility with v1.0.0 callers. Options and behavior are identical
+// to NewStandardHttpStatusCodeMiddleware.
+// Deprecated: use NewStandardHttpStatusCodeMiddleware.
+func NewStandardHttpStatusCoeMiddleware(options ...StandardHttpStatusCodeOption) (*StandardHttpStatusCodeMiddleware, error) {
+	return NewStandardHttpStatusCodeMiddleware(options...)
 }

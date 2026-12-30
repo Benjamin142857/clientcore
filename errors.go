@@ -20,6 +20,7 @@ var (
 	ErrInvalidConfig            = fmt.Errorf("%w%w", ErrClientCoreError, errors.New("InvalidConfig"))
 	ErrHttpTimeout              = fmt.Errorf("%w%w", ErrClientCoreError, errors.New("HttpTimeout"))
 	ErrHttpResponseBodyTooLarge = fmt.Errorf("%w%w", ErrClientCoreError, errors.New("HttpResponseBodyTooLarge"))
+	ErrHttpRequestBodyTooLarge  = fmt.Errorf("%w%w", ErrClientCoreError, errors.New("HttpRequestBodyTooLarge"))
 )
 
 func withHttpTimeout(err error) error {

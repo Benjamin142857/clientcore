@@ -1,10 +1,11 @@
 # OpenTelemetry Trace Example
 
-From the repository root:
+Run from this `example/` directory (standalone Go module). From the repository root,
+use `go -C example run ./trace` instead:
 
 ```sh
-go run ./example/trace
-go run ./example/trace -body
+go run ./trace
+go run ./trace -body
 ```
 
 The example starts a temporary loopback HTTP server and exports an application
@@ -17,7 +18,7 @@ variables and run OTLP mode (PowerShell example):
 
 ```powershell
 $env:OTEL_EXPORTER_OTLP_ENDPOINT = "http://localhost:4318"
-go run ./example/trace -exporter otlp
+go run ./trace -exporter otlp
 ```
 
 The Collector must be running separately. Configure production endpoint, TLS,

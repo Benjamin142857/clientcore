@@ -3,6 +3,7 @@
 .claude/
 .codex/
 .agent/
+test/
 *.log
 *.exe
 *.tgz
@@ -16,6 +17,4 @@ coverage.out
 *.apk
 *.tmp.conf
 
-
 agent_test.go
-my_test.go

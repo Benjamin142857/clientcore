@@ -28,11 +28,13 @@
 
 ## Project Status
 
-The working API is being prepared for its first stable release. See
-[Unreleased](CHANGELOG.md#unreleased) for changes awaiting a release; the
-documentation does not imply that a `v1.0.0` tag already exists. In particular,
-middleware hook signatures and the status middleware constructor have changed
-since the early revisions.
+`v1.0.0` was released on 2026-12-29 (09:34 UTC): the [GitHub Release and tag](https://github.com/Benjamin142857/clientcore/releases/tag/v1.0.0)
+point to commit [`ffc282b`](https://github.com/Benjamin142857/clientcore/commit/ffc282b06c8dcbf4d4c99d7e4d206fc195482513).
+`v1.1.0` release notes are prepared in [CHANGELOG](CHANGELOG.md) (`1.1.0 - 2026-12-30`),
+and the `v1.1.0` tag and GitHub release are created separately from the release commit.
+`v1.1.0` is source-compatible with `v1.0.0` (old status names remain as deprecated
+aliases); see [Unreleased](CHANGELOG.md#unreleased) for later changes. Consumers
+should pin a specific tag or commit in `go.mod`.
 
 ## Why ClientCore
 
@@ -59,7 +61,7 @@ toolchain. Compatibility with earlier Go versions is not claimed.
 go get github.com/Benjamin142857/clientcore
 ```
 
-During development, use the local checkout and run examples from its root.
+During development, examples are a separate module under `example/`: run `go -C example run ./auth` from the repository root, or `go run ./auth` inside `example/`.
 Consumers should pin an available reviewed version or commit in their `go.mod`.
 
 ## Quick Start
@@ -90,7 +92,7 @@ func main() {
     }))
     defer server.Close()
 
-    status, err := middleware.NewStandardHttpStatusCoeMiddleware()
+    status, err := middleware.NewStandardHttpStatusCodeMiddleware()
     if err != nil {
         log.Fatal(err)
     }
@@ -216,6 +218,14 @@ responses are decoding errors when a JSON destination is supplied.
 - Replacing Body discards its cache. A subsequent first reader establishes a new
   cache and limit; previously consumed stream bytes cannot be recovered.
 
+`GetHttpReqBody(req, limit)` is the request counterpart for inspection (`[]byte, error`).
+It matches `ErrHttpRequestBodyTooLarge` on overflow (returning the allowed prefix)
+and rejects negative limits with `ErrInvalidConfig` before touching `req.Body`.
+Unlike `GetHttpRspBody`, it never truncates or caches on `req.Body`: it reads a
+`GetBody()` copy (closing it) or splices consumed bytes back into non-replayable
+streams so the full outgoing body and its `Close` remain intact. Zero limit reads
+without a limit.
+
 ## Middleware
 
 ```go
@@ -245,14 +255,15 @@ error, so return the incoming error unchanged unless intentionally handling it.
 ### Status Validation
 
 ```go
-status, err := middleware.NewStandardHttpStatusCoeMiddleware(
+status, err := middleware.NewStandardHttpStatusCodeMiddleware(
     middleware.WithStatusSuccessCodes(200, 201, 204),
     middleware.WithStatusBodyPreviewSize(8<<10),
 )
 ```
 
-Handle `err` before registration. The public `Coe` spelling is the current API.
-Defaults accept all 200-299 codes with a 4 KiB response preview; no status
+Handle `err` before registration. Since `v1.1.0` the primary type, constructor and option type
+use the full `Code` spelling; the v1.0.0 `Coe` spellings remain as `Deprecated` aliases so
+`v1.0.0` code compiles unchanged. Defaults accept all 200-299 codes with a 4 KiB response preview; no status
 middleware is installed automatically. `WithStatusSuccessCodes()` restores all
 2xx, and a preview size of zero restores its default. Nil options and negative
 sizes fail construction. Later options replace earlier ones.
@@ -360,6 +371,40 @@ capture_error; pure preview overflow only marks truncated. Custom attributes use
 truncated and capture_error fields. Exporters may impose additional limits.
 No automatic redaction is performed: captured bodies can contain secrets.
 
+### Debug Output
+
+`middleware.StandardHttpDebugMiddleware` is an optional local debugging helper that
+prints one formatted block to standard output for each stage:
+
+```go
+debug, err := middleware.NewStandardHttpDebugMiddleware(
+    middleware.WithDebugBodyPreviewSize(8<<10), // optional; 0 uses 4 KiB
+)
+// Check err, then register with clientcore.WithHttpMiddlewares("debug", debug).
+```
+
+- `BeforeRequest` prints Method, URL, Proto, effective `req.Host` (when non-empty),
+  sorted headers and a bounded body string read via `GetHttpReqBody`, which
+  never consumes or truncates the outgoing request body.
+- `AfterDecode` prints Status, elapsed time, sorted headers, a bounded copy from
+  `GetHttpRspBody`, and the `Error` field when `err != nil`. It **always returns
+  `err` unchanged**; preview overflow or debug read failures never alter the
+  operation result, and the core response cache stays intact for downstream code.
+- Defaults: writes to `os.Stdout` (resolved at write time) and previews up to
+  **4 KiB per body** (`DefaultHttpDebugBodyPreviewSize`). `WithDebugWriter`
+  redirects output (nil/typed nil rejected); `WithDebugBodyPreviewSize(0)` uses
+  the default and negative sizes fail construction. Nil options and
+  uninitialized (nil/zero-value) instances return `ErrInvalidConfig` from
+  `BeforeRequest` (their `AfterDecode` still returns `err` unchanged).
+- Whole blocks are serialized with an internal mutex for concurrent callers.
+  **Output is never redacted**: Authorization/API Key headers, query credentials
+  and bodies appear verbatim. Use only for controlled local debugging.
+
+Ordering: register `debug` first (before other `WithHttpMiddlewares` calls) to
+observe the request closest to the wire (after other before hooks) and the raw
+operation result before other after hooks rewrite errors; register it last to
+wrap other middleware like trace.
+
 ## Errors
 
 Use `errors.Is` for categories and `errors.As` for status details. For example,
@@ -387,6 +432,7 @@ if errors.As(err, &statusErr) {
 | `ErrHttpReadResponseError`, `ErrHttpDecodeResponseError` | Response reading/JSON decoding failed |
 | `ErrHttpTimeout` | Additional network timeout marker |
 | `ErrHttpResponseBodyTooLarge` | Response/view exceeded its byte limit |
+| `ErrHttpRequestBodyTooLarge` | `GetHttpReqBody` request body exceeded its byte limit |
 | `ErrHttpResponseIsNil` | Missing response |
 | `ErrMiddleWareError` | Middleware failure (public spelling retained) |
 | `middleware.ErrHttpStatus` | Rejected HTTP status |
@@ -398,12 +444,17 @@ data; avoid logging them indiscriminately.
 ## Runnable Examples
 
 ```sh
-go run ./example/auth
-go run ./example/auth -mode composite
-go run ./example/trace
-go run ./example/trace -body
-go run ./example/trace -exporter otlp
+go -C example run ./auth
+go -C example run ./auth -mode composite
+go -C example run ./trace
+go -C example run ./trace -body
+go -C example run ./trace -exporter otlp
 ```
+
+Examples are a separate Go module under `example/` (with `replace` to the local
+checkout) so their exporter dependencies are not added to library consumers; the
+commands above run from the repository root (or run `go run ./auth` / `go run ./trace`
+inside `example/`).
 
 [Auth examples](example/auth/README.md) cover eight modes.
 [Trace examples](example/trace/README.md) demonstrate parent/client/server spans,
@@ -421,6 +472,8 @@ Collector and its environment configuration; the others use local dummy services
   on cross-host redirects, but custom API Key headers can still be forwarded.
   Use trusted endpoints and redirect targets for credential-bearing requests.
 - Use HTTPS for real credentials. Query API keys can appear in URLs/logs/errors.
+- `StandardHttpDebugMiddleware` prints URLs, headers and bodies without redaction to
+  stdout; keep it out of production runs where credentials or user data appear.
 - User middleware is trusted code; it owns its synchronization and cleanup.
 
 ## Development and Versioning

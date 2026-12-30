@@ -14,16 +14,16 @@ import (
 	"github.com/Benjamin142857/clientcore/middleware"
 )
 
-func newStatusMiddleware(t *testing.T, options ...middleware.StandardHttpStatusCoeOption) *middleware.StandardHttpStatusCoeMiddleware {
+func newStatusMiddleware(t *testing.T, options ...middleware.StandardHttpStatusCodeOption) *middleware.StandardHttpStatusCodeMiddleware {
 	t.Helper()
-	m, err := middleware.NewStandardHttpStatusCoeMiddleware(options...)
+	m, err := middleware.NewStandardHttpStatusCodeMiddleware(options...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return m
 }
 
-func TestStandardHttpStatusCoeMiddleware(t *testing.T) {
+func TestStandardHttpStatusCodeMiddleware(t *testing.T) {
 	for _, tt := range []struct {
 		name          string
 		status        int
@@ -96,7 +96,7 @@ func TestStandardHttpStatusCoeMiddleware(t *testing.T) {
 	}
 }
 
-func TestStandardHttpStatusCoeMiddlewareNoResponse(t *testing.T) {
+func TestStandardHttpStatusCodeMiddlewareNoResponse(t *testing.T) {
 	want := errors.New("request failed")
 	err := newStatusMiddleware(t).AfterDecode(nil, nil, want)
 	if err != want {
@@ -104,7 +104,7 @@ func TestStandardHttpStatusCoeMiddlewareNoResponse(t *testing.T) {
 	}
 }
 
-func TestStandardHttpStatusCoeMiddlewareCustomCodes(t *testing.T) {
+func TestStandardHttpStatusCodeMiddlewareCustomCodes(t *testing.T) {
 	codes := []int{http.StatusAccepted, http.StatusNotFound, http.StatusNotFound}
 	m := newStatusMiddleware(t, middleware.WithStatusSuccessCodes(codes...))
 	codes[0] = http.StatusOK
@@ -147,7 +147,7 @@ func TestStandardHttpStatusCoeMiddlewareCustomCodes(t *testing.T) {
 	}
 }
 
-func TestStandardHttpStatusCoeMiddlewarePreservesReadFailure(t *testing.T) {
+func TestStandardHttpStatusCodeMiddlewarePreservesReadFailure(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", "100")
 		w.WriteHeader(http.StatusBadGateway)
@@ -216,7 +216,7 @@ func (b *previewResponseBody) Close() error {
 	return nil
 }
 
-func TestStandardHttpStatusCoeMiddlewarePreviewLimit(t *testing.T) {
+func TestStandardHttpStatusCodeMiddlewarePreviewLimit(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
 		configured int64
@@ -262,7 +262,7 @@ func TestStandardHttpStatusCoeMiddlewarePreviewLimit(t *testing.T) {
 	}
 }
 
-func TestStandardHttpStatusCoeMiddlewarePreviewErrors(t *testing.T) {
+func TestStandardHttpStatusCodeMiddlewarePreviewErrors(t *testing.T) {
 	for _, coreLimit := range []bool{false, true} {
 		source := &previewResponseBody{Reader: strings.NewReader("long response")}
 		rsp := &http.Response{StatusCode: 500, Body: source}
@@ -287,19 +287,19 @@ func TestStandardHttpStatusCoeMiddlewarePreviewErrors(t *testing.T) {
 	}
 }
 
-func TestStandardHttpStatusCoeMiddlewarePreviewConfig(t *testing.T) {
-	for _, options := range [][]middleware.StandardHttpStatusCoeOption{
+func TestStandardHttpStatusCodeMiddlewarePreviewConfig(t *testing.T) {
+	for _, options := range [][]middleware.StandardHttpStatusCodeOption{
 		{nil},
 		{middleware.WithStatusBodyPreviewSize(-1)},
 	} {
-		m, err := middleware.NewStandardHttpStatusCoeMiddleware(options...)
+		m, err := middleware.NewStandardHttpStatusCodeMiddleware(options...)
 		if m != nil || !errors.Is(err, clientcore.ErrInvalidConfig) {
 			t.Fatalf("invalid options accepted: middleware=%v error=%v", m, err)
 		}
 	}
-	var zero middleware.StandardHttpStatusCoeMiddleware
-	var nilMiddleware *middleware.StandardHttpStatusCoeMiddleware
-	for _, m := range []*middleware.StandardHttpStatusCoeMiddleware{&zero, nilMiddleware} {
+	var zero middleware.StandardHttpStatusCodeMiddleware
+	var nilMiddleware *middleware.StandardHttpStatusCodeMiddleware
+	for _, m := range []*middleware.StandardHttpStatusCodeMiddleware{&zero, nilMiddleware} {
 		if err := m.BeforeRequest(nil); !errors.Is(err, clientcore.ErrInvalidConfig) {
 			t.Fatalf("uninitialized middleware error=%v", err)
 		}
@@ -311,21 +311,21 @@ func TestStandardHttpStatusCoeMiddlewarePreviewConfig(t *testing.T) {
 	}
 }
 
-func TestStandardHttpStatusCoeMiddlewareOptionOrder(t *testing.T) {
+func TestStandardHttpStatusCodeMiddlewareOptionOrder(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
-		options []middleware.StandardHttpStatusCoeOption
+		options []middleware.StandardHttpStatusCodeOption
 		status  int
 		success bool
 		preview int
 	}{
-		{"success replacement", []middleware.StandardHttpStatusCoeOption{middleware.WithStatusSuccessCodes(200), middleware.WithStatusSuccessCodes(404)}, 200, false, 4096},
-		{"custom success", []middleware.StandardHttpStatusCoeOption{middleware.WithStatusSuccessCodes(200), middleware.WithStatusSuccessCodes(404)}, 404, true, 0},
-		{"restore 2xx", []middleware.StandardHttpStatusCoeOption{middleware.WithStatusSuccessCodes(404), middleware.WithStatusSuccessCodes()}, 201, true, 0},
-		{"restore excludes custom", []middleware.StandardHttpStatusCoeOption{middleware.WithStatusSuccessCodes(404), middleware.WithStatusSuccessCodes()}, 404, false, 4096},
-		{"preview replacement", []middleware.StandardHttpStatusCoeOption{middleware.WithStatusBodyPreviewSize(2), middleware.WithStatusBodyPreviewSize(8)}, 500, false, 8},
-		{"restore preview default", []middleware.StandardHttpStatusCoeOption{middleware.WithStatusBodyPreviewSize(2), middleware.WithStatusBodyPreviewSize(0)}, 500, false, 4096},
-		{"combined", []middleware.StandardHttpStatusCoeOption{middleware.WithStatusSuccessCodes(201), middleware.WithStatusBodyPreviewSize(16)}, 200, false, 16},
+		{"success replacement", []middleware.StandardHttpStatusCodeOption{middleware.WithStatusSuccessCodes(200), middleware.WithStatusSuccessCodes(404)}, 200, false, 4096},
+		{"custom success", []middleware.StandardHttpStatusCodeOption{middleware.WithStatusSuccessCodes(200), middleware.WithStatusSuccessCodes(404)}, 404, true, 0},
+		{"restore 2xx", []middleware.StandardHttpStatusCodeOption{middleware.WithStatusSuccessCodes(404), middleware.WithStatusSuccessCodes()}, 201, true, 0},
+		{"restore excludes custom", []middleware.StandardHttpStatusCodeOption{middleware.WithStatusSuccessCodes(404), middleware.WithStatusSuccessCodes()}, 404, false, 4096},
+		{"preview replacement", []middleware.StandardHttpStatusCodeOption{middleware.WithStatusBodyPreviewSize(2), middleware.WithStatusBodyPreviewSize(8)}, 500, false, 8},
+		{"restore preview default", []middleware.StandardHttpStatusCodeOption{middleware.WithStatusBodyPreviewSize(2), middleware.WithStatusBodyPreviewSize(0)}, 500, false, 4096},
+		{"combined", []middleware.StandardHttpStatusCodeOption{middleware.WithStatusSuccessCodes(201), middleware.WithStatusBodyPreviewSize(16)}, 200, false, 16},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newStatusMiddleware(t, tt.options...)
@@ -346,7 +346,7 @@ func TestStandardHttpStatusCoeMiddlewareOptionOrder(t *testing.T) {
 	}
 }
 
-func TestStandardHttpStatusCoeMiddlewareCachedPreviewReadFailure(t *testing.T) {
+func TestStandardHttpStatusCodeMiddlewareCachedPreviewReadFailure(t *testing.T) {
 	rsp := &http.Response{StatusCode: 502, Body: &traceFailingBody{}}
 	_, readErr := clientcore.GetHttpRspBody(rsp, 16)
 	if readErr == nil {
@@ -360,7 +360,7 @@ func TestStandardHttpStatusCoeMiddlewareCachedPreviewReadFailure(t *testing.T) {
 	}
 }
 
-func TestStandardHttpStatusCoeMiddlewareReplacedResponsePreview(t *testing.T) {
+func TestStandardHttpStatusCodeMiddlewareReplacedResponsePreview(t *testing.T) {
 	for _, coreLimit := range []bool{false, true} {
 		t.Run(fmt.Sprintf("coreLimit=%t", coreLimit), func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -393,5 +393,38 @@ func TestStandardHttpStatusCoeMiddlewareReplacedResponsePreview(t *testing.T) {
 				t.Fatalf("replacement read=%d closed=%d or incorrect preview", source.read, source.closed)
 			}
 		})
+	}
+}
+
+func TestStandardHttpStatusCodeDeprecatedAliases(t *testing.T) {
+	// Type aliases are identical types; v1.0.0 source compiles unchanged.
+	var legacyType *middleware.StandardHttpStatusCoeMiddleware
+	legacy, err := middleware.NewStandardHttpStatusCoeMiddleware(middleware.WithStatusSuccessCodes(201))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyType = legacy
+	var modern *middleware.StandardHttpStatusCodeMiddleware = legacyType
+	if modern == nil {
+		t.Fatal("alias returned nil middleware")
+	}
+	rsp201 := func() *http.Response {
+		return &http.Response{StatusCode: http.StatusCreated, Status: "201 Created", Body: io.NopCloser(strings.NewReader(`{}`))}
+	}
+	if err := legacy.AfterDecode(nil, rsp201(), nil); err != nil {
+		t.Fatalf("201 should succeed in legacy set: %v", err)
+	}
+
+	var legacyOpt middleware.StandardHttpStatusCoeOption = middleware.WithStatusSuccessCodes(202)
+	m2, err := middleware.NewStandardHttpStatusCoeMiddleware(legacyOpt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsp202 := &http.Response{StatusCode: http.StatusAccepted, Status: "202 Accepted", Body: io.NopCloser(strings.NewReader(`{}`))}
+	if err := m2.AfterDecode(nil, rsp202, nil); err != nil {
+		t.Fatalf("202 should succeed in m2 set: %v", err)
+	}
+	if err := m2.AfterDecode(nil, rsp201(), nil); err == nil {
+		t.Fatal("201 should be rejected when only 202 is configured")
 	}
 }

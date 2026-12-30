@@ -28,9 +28,10 @@
 
 ## 项目状态
 
-当前 API 正在为首个稳定版本做准备，待发布变化统一记录在
-[Unreleased](CHANGELOG.md#unreleased)，文档不代表已经存在 `v1.0.0` 标签。
-尤其需要注意：相较于早期实现，中间件钩子签名和状态码中间件构造函数已经调整。
+`v1.0.0` 已于 2026-12-29（09:34 UTC）正式发布：[GitHub Release 与 tag](https://github.com/Benjamin142857/clientcore/releases/tag/v1.0.0)
+指向提交 [`ffc282b`](https://github.com/Benjamin142857/clientcore/commit/ffc282b06c8dcbf4d4c99d7e4d206fc195482513)。
+`v1.1.0` 版本说明已整理在 [CHANGELOG](CHANGELOG.md)（`1.1.0 - 2026-12-30`），`v1.1.0` tag 与 GitHub Release 在发布提交后单独创建。
+`v1.1.0` 对 `v1.0.0` 保持源码向后兼容（旧状态码中间件拼写作为 `Deprecated` 别名保留）；之后的改动见 [Unreleased](CHANGELOG.md#unreleased)，下游接入请在 `go.mod` 中固定具体标签或提交。
 
 ## 适用场景
 
@@ -55,7 +56,7 @@
 go get github.com/Benjamin142857/clientcore
 ```
 
-开发阶段可从本地源码仓库运行示例，下游项目应在 `go.mod` 中固定可获取、已审查的版本或提交。
+示例位于独立模块 `example/`：开发阶段可在仓库根目录执行 `go -C example run ./auth`，或在 `example/` 目录执行 `go run ./auth`。下游项目应在 `go.mod` 中固定可获取、已审查的版本或提交。
 
 ## 快速开始
 
@@ -84,7 +85,7 @@ func main() {
     }))
     defer server.Close()
 
-    status, err := middleware.NewStandardHttpStatusCoeMiddleware()
+    status, err := middleware.NewStandardHttpStatusCodeMiddleware()
     if err != nil {
         log.Fatal(err)
     }
@@ -192,6 +193,10 @@ HEAD、204、205 同样跳过解码，其他意外空响应在要求 JSON 解码
 - 负数 limit 在消费、关闭、替换或重置 Body 前返回配置错误。
 - 替换 Body 会丢弃原缓存，此后首个读取者建立新的缓存和上限，已经被其他代码消费的原始流不可恢复。
 
+请求侧对应的检查函数是 `GetHttpReqBody(req, limit)`，同样返回 `([]byte, error)`：
+超限时返回允许范围内的前缀并包装独立的 `ErrHttpRequestBodyTooLarge`（与响应超限区分，同属 `ErrClientCoreError`），负数 `limit` 在触碰 `req.Body` 前返回 `ErrInvalidConfig`，`0` 表示不限量。
+与 `GetHttpRspBody` 不同，它不会截断或在 `req.Body` 上建立缓存：有 `GetBody` 时读取并关闭独立副本，否则把已读字节接回非重放流，保证完整发送流与 `Close` 行为不变。
+
 ## 中间件
 
 ```go
@@ -218,13 +223,13 @@ AfterDecode，此时 rsp 可能为 nil。自身 BeforeRequest 失败的中间件
 ### 状态码校验
 
 ```go
-status, err := middleware.NewStandardHttpStatusCoeMiddleware(
+status, err := middleware.NewStandardHttpStatusCodeMiddleware(
     middleware.WithStatusSuccessCodes(200, 201, 204),
     middleware.WithStatusBodyPreviewSize(8<<10),
 )
 ```
 
-注册前处理 err，公开类型中的 `Coe` 是当前 API 拼写。默认接受 200–299，响应预览默认 4 KiB，
+注册前处理 err。自 `v1.1.0` 起主名使用完整 `Code` 拼写（类型、构造函数与 Option 类型），`v1.0.0` 的 `Coe` 旧拼写作为 `Deprecated` 别名保留，`v1.0.0` 代码无需修改即可编译。默认接受 200–299，响应预览默认 4 KiB，
 该中间件不会自动安装。`WithStatusSuccessCodes()` 恢复全部 2xx，预览大小 0 恢复默认值，
 构造时拒绝 nil 选项及负数大小，多个同类选项以后者为准。
 
@@ -316,6 +321,27 @@ capture := middleware.OtelBodyCapture{
 `clientcore.http.response.body.*`，包含 content、truncated、capture_error，Exporter 还可能施加额外限制。
 没有默认自动脱敏，开启采集后追踪数据可能包含敏感信息。
 
+### 调试输出
+
+`middleware.StandardHttpDebugMiddleware` 是面向本地调试的可选中间件，按阶段向标准输出打印格式化的独立日志块：
+
+```go
+debug, err := middleware.NewStandardHttpDebugMiddleware(
+    middleware.WithDebugBodyPreviewSize(8<<10), // 可选；0 使用默认 4 KiB
+)
+// 检查 err 后通过 clientcore.WithHttpMiddlewares("debug", debug) 注册。
+```
+
+- `BeforeRequest` 打印 Method、URL、Proto、非空的 `req.Host`、排序后的 Header 及通过 `GetHttpReqBody` 读取的限长 Body 字符串，不消费或截断实际发送的请求体。
+- `AfterDecode` 打印 Status、耗时、排序后的 Header、通过 `GetHttpRspBody` 取得的限长副本，以及非 nil 时的 `Error` 行。
+  它**始终原样返回 `err`**：预览超限或调试读取失败只标注在输出里，不影响调用结果，也不破坏供后续使用的响应缓存。
+- 默认值：写入 `os.Stdout`（打印时解析，支持重定向），每个 Body 最多预览 **4 KiB**（`DefaultHttpDebugBodyPreviewSize`）。
+  `WithDebugWriter` 可重定向输出（拒绝 nil/typed nil）；`WithDebugBodyPreviewSize(0)` 恢复默认，负数构造失败。
+  nil 选项及未初始化（nil/零值）实例调用 `BeforeRequest` 返回 `ErrInvalidConfig`（其 `AfterDecode` 仍原样返回 `err`）。
+- 内部用互斥锁保证并发请求的单块日志不交叉。**输出不做自动脱敏**：Authorization/API Key、query 凭证和 Body 原文都会打印，仅限受控本地调试开启。
+
+顺序建议：把 `debug` **最先注册**（在其他 `WithHttpMiddlewares` 之前），它的 `BeforeRequest` 最后执行，看到的是最接近实际发送的请求（包含其他前置钩子添加的头），`AfterDecode` 最先执行，拿到未被其他后置钩子包装的错误；最后注册则会像 trace 一样包裹其他中间件。
+
 ## 错误处理
 
 使用 `errors.Is` 分类、`errors.As` 获取状态详情，例如在调用后：
@@ -342,6 +368,7 @@ if errors.As(err, &statusErr) {
 | `ErrHttpReadResponseError`、`ErrHttpDecodeResponseError` | 响应读取/JSON 解码失败 |
 | `ErrHttpTimeout` | 附加的网络超时标识 |
 | `ErrHttpResponseBodyTooLarge` | 响应或返回视图超出字节上限 |
+| `ErrHttpRequestBodyTooLarge` | `GetHttpReqBody` 读取请求体超出字节上限 |
 | `ErrHttpResponseIsNil` | 缺少响应 |
 | `ErrMiddleWareError` | 中间件失败，保留当前公开拼写 |
 | `middleware.ErrHttpStatus` | HTTP 状态码不在成功集合 |
@@ -352,12 +379,15 @@ if errors.As(err, &statusErr) {
 ## 可运行示例
 
 ```sh
-go run ./example/auth
-go run ./example/auth -mode composite
-go run ./example/trace
-go run ./example/trace -body
-go run ./example/trace -exporter otlp
+go -C example run ./auth
+go -C example run ./auth -mode composite
+go -C example run ./trace
+go -C example run ./trace -body
+go -C example run ./trace -exporter otlp
 ```
+
+示例位于独立 Go module `example/`（通过 `replace` 指向本地源码），其 Exporter 依赖不会进入库使用者的依赖图；
+上面命令在仓库根目录执行即可（也可进入 `example/` 后执行 `go run ./auth` / `go run ./trace`）。
 
 [鉴权示例](example/auth/README.md) 覆盖八种模式；
 [追踪示例](example/trace/README.md) 演示父/客户端/服务端 Span、脱敏及 stdout、OTLP/HTTP 上报。
@@ -370,6 +400,7 @@ go run ./example/trace -exporter otlp
 - 保留默认自动重定向，中间件/鉴权按一次 SDK 操作执行，不按每次跳转执行，不重新生成签名；
   跨主机跳转时 Go 可能过滤 Authorization，但仍可能转发自定义 API Key Header，带凭证时应使用可信端点及重定向目标。
 - 真实凭证使用 HTTPS，query 密钥可能进入 URL、日志和网络错误。
+- `StandardHttpDebugMiddleware` 会向 stdout 原样打印 URL、Header 和 Body（不脱敏），涉及凭证或用户数据的生产环境不要开启。
 - 用户中间件属于受信任代码，负责自己的同步与资源清理。
 
 ## 开发与版本管理

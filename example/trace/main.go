@@ -92,7 +92,7 @@ func run(kind string, capture bool) (runErr error) {
 	if err != nil {
 		return err
 	}
-	status, err := middleware.NewStandardHttpStatusCoeMiddleware()
+	status, err := middleware.NewStandardHttpStatusCodeMiddleware()
 	if err != nil {
 		return err
 	}

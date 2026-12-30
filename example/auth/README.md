@@ -1,9 +1,10 @@
 # Authentication Examples
 
-Run from the repository root:
+Examples are a standalone Go module in `example/`. Run from this `example/` directory
+(from the repository root use `go -C example run ./auth` instead):
 
 ```sh
-go run ./example/auth
+go run ./auth
 ```
 
 Each example starts a temporary HTTP server on loopback, sends requests through
@@ -27,9 +28,9 @@ Select one example with `-mode`:
 | `composite` | Bearer and header API key applied to the same request |
 
 ```sh
-go run ./example/auth -mode basic
-go run ./example/auth -mode dynamic
-go run ./example/auth -mode composite
+go run ./auth -mode basic
+go run ./auth -mode dynamic
+go run ./auth -mode composite
 ```
 
 The handler setup is in `run`; `runExample` demonstrates constructing
@@ -38,7 +39,7 @@ installing the optional status middleware, and checking a decoded response.
 The status middleware also uses constructor options and returns an error:
 
 ```go
-status, err := middleware.NewStandardHttpStatusCoeMiddleware(
+status, err := middleware.NewStandardHttpStatusCodeMiddleware(
     middleware.WithStatusSuccessCodes(200, 201, 204),
     middleware.WithStatusBodyPreviewSize(8 << 10),
 )

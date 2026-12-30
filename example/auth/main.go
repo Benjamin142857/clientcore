@@ -173,7 +173,7 @@ func runExample(example authExample) error {
 	if err != nil {
 		return err
 	}
-	status, err := middleware.NewStandardHttpStatusCoeMiddleware()
+	status, err := middleware.NewStandardHttpStatusCodeMiddleware()
 	if err != nil {
 		return err
 	}

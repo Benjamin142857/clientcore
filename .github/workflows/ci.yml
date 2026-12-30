@@ -30,12 +30,18 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+          cache-dependency-path: |
+            go.sum
+            example/go.sum
       - name: Set up stable Go
         if: matrix.go == 'stable'
         uses: actions/setup-go@v5
         with:
           go-version: stable
           cache: true
+          cache-dependency-path: |
+            go.sum
+            example/go.sum
       - name: Verify formatting
         shell: pwsh
         run: |
@@ -52,10 +58,21 @@ jobs:
       - run: go vet ./...
       - run: go test -count=1 ./...
       - run: go test -race -count=1 ./...
+      - name: Verify example module
+        working-directory: example
+        run: go mod verify
+      - name: Build examples
+        working-directory: example
+        run: go build ./...
+      - name: Vet examples
+        working-directory: example
+        run: go vet ./...
       - name: Run auth example
-        run: go run ./example/auth
+        working-directory: example
+        run: go run ./auth
       - name: Run trace example
-        run: go run ./example/trace -body
+        working-directory: example
+        run: go run ./trace -body
       - name: Check tracked files remain unchanged
         run: git diff --exit-code
 
@@ -69,4 +86,11 @@ jobs:
         with:
           go-version: stable
           cache: true
-      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+          cache-dependency-path: |
+            go.sum
+            example/go.sum
+      - name: Scan root module
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: Scan example module
+        working-directory: example
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...

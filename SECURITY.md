@@ -51,8 +51,10 @@ Run a current Go vulnerability scan before releases:
 
 ```sh
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+go -C example run golang.org/x/vuln/cmd/govulncheck@latest ./...
 ```
 
-The CI configuration includes this scan. A finding can depend on toolchain,
+The CI configuration includes both scans (root library module and the separate
+`example/` module). The root scan intentionally excludes example-only dependencies. A finding can depend on toolchain,
 platform and call reachability; investigate it rather than suppressing it by
 default. Dependency updates and scans do not constitute a security audit.
